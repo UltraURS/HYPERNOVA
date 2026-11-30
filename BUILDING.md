@@ -1,6 +1,6 @@
 # 构建 HYPERNOVA
 
-工具基线为 JDK 21、Gradle 8.9、AGP 8.7.3、Android SDK 36 与 Build Tools 35.0.0。APK 的最低版本和目标版本均为 Android 15，Java 源码目标为 17。Gradle Wrapper 已固定版本与分发包 SHA-256。
+工具基线为 JDK 21、Gradle 8.9、AGP 8.7.3（Lint `8.13.2`）、Kotlin 2.2.21、Android SDK 36 与 Build Tools 35.0.0。APK 的最低版本和目标版本均为 Android 15，Java/Kotlin 编译目标均为 17，模块自身 UI 使用 Jetpack Compose 与 `top.yukonga.miuix.kmp:miuix-android:0.7.2`。Gradle Wrapper 已固定版本与分发包 SHA-256。
 
 Windows PowerShell：
 
@@ -34,7 +34,7 @@ python tools/verify-targets.py --apks ./apks
 
 主要源码入口：
 
-- `ui/MainActivity.java`：Miuix 风格原生界面、包名分类与共享配置写入。
+- `ui/MainActivity.kt`、`ui/HypernovaScreen.kt`、`ui/PackageCatalog.kt`：Miuix Compose 模块界面、单 Activity 详情导航、包名分类与共享配置写入。
 - `hook/ModuleEntry.java`：作用域、配置读取和后台样本校验。
 - `compat/DeviceProfile.java`：构建标识、版本与文件哈希。
 - `feature/traffic/TrafficTileHook.java`：磁贴生命周期、查询和文案。

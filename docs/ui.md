@@ -1,8 +1,12 @@
 # 模块界面
 
-0.2.3-dev 根据用户的页面对应反馈和 SukiSU 首页截图，调整首页／设置／关于三页；0.2.4-dev 增加页面切换动画。保留 Miuix 风格的中性灰背景、圆角卡片、应用图标／名称／包名列表和蓝色胶囊开关。颜色资源提供系统浅色和深色两套，字体跟随系统缩放。
+0.2.3-dev 根据用户的页面对应反馈和 SukiSU 首页截图，调整首页／设置／关于三页；0.2.4-dev 增加页面切换动画。颜色资源提供系统浅色和深色两套，字体跟随系统缩放。
 
-当前工程继续使用 Android 原生 View，没有引入 Compose 或 Miuix SDK。样式参考用户截图和 [Miuix 官方主题说明](https://compose-miuix-ui.github.io/miuix/guide/theme)，图标使用独立绘制的矢量资源；应用图标通过 PackageManager 读取，缺失包使用系统默认图标。没有从 HyperCeiler APK 提取 UI 组件或素材。
+当前模块 UI 已正式引入第三方 Miuix 库（`top.yukonga.miuix.kmp:miuix-android:0.7.2`）与 Kotlin / Jetpack Compose（仅用于模块自身界面进程，宿主侧 Hook 与 `hostBridge` 保持纯 Java），改用纯正 Miuix 界面风格：
+
+- 主题与结构：使用 `MiuixTheme`（`ColorSchemeMode.System`）遵循系统浅/深色表面，由 `Scaffold`、可折叠大标题 `TopAppBar` 与 `NavigationBar` 构成主框架，并通过 `HorizontalPager` 实现首页／设置／关于三页水平滑动与底部栏同步。
+- 控件映射：列表分组使用 Miuix `Card` 与 `SmallTitle`；应用分类与搜索结果使用 `SuperArrow`；功能开关与作用域同步使用 `SuperSwitch`；侧边栏触发阈值使用 Miuix `Slider`（`100～500 ms`、步进 `10 ms`）；设置搜索框使用胶囊样式 `InputField` 与 `TabRowWithContour` 分段模式切换（`开关名` / `功能描述` / `全部`）。
+- 导航方式：点击设置页应用分类或搜索结果在单 `Activity` 内通过 `AnimatedContent` 平滑滑入详情页（`SmallTopAppBar` + 返回按钮及系统 `BackHandler`），同时保留通过 `package_page` / `feature_row` Intent extra 直达详情页的兼容性。应用图标通过 `PackageManager` 读取，缺失包使用系统默认图标。没有从 HyperCeiler APK 提取 UI 组件或素材。
 
 ## 三页与导航
 

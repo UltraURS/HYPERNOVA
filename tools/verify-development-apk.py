@@ -31,7 +31,7 @@ def main():
                 _, _, classes = reader.dex_members(archive.read(name))
                 declared.update(classes)
         for required in ('hook/ModuleEntry', 'hook/ModernModuleEntry', 'HypernovaApp', 'config/LegacyConfigMigration',
-                         'config/ScopeTargets', 'ui/ThemePage', 'ui/NavigationSwipe',
+                         'config/ScopeTargets', 'ui/MainActivity', 'ui/HypernovaScreenKt', 'ui/PackageCatalog',
                          'feature/notification/NotificationControlsHook', 'feature/notification/NotificationClearAllHook', 'feature/update/SettingsSearchHook',
                          'feature/sidebar/SidebarGesture', 'feature/sidebar/SidebarGestureHook', 'feature/sidebar/SidebarPanelHook',
                          'feature/sidebar/SidebarTriggerHook', 'feature/sidebar/SidebarSwipeHook', 'feature/freeform/FreeformCloseHook',
@@ -46,6 +46,7 @@ def main():
                          'feature/xiaoai/XiaoAiAvatarCropView', 'feature/xiaoai/XiaoAiAvatarCrop',
                          'feature/screenshot/ScreenshotTileHook', 'feature/screenshot/ScreenshotAppHook'):
             assert 'Lio/github/hypernova/' + required + ';' in declared, required
+        assert 'Ltop/yukonga/miuix/kmp/theme/MiuixThemeKt;' in declared, 'Missing Miuix library classes'
         assert 'Lio/github/hypernova/feature/notification/ChannelKey;' not in declared
         assert 'Lio/github/hypernova/feature/xiaoai/XiaoAiConfig$Agent;' not in declared, 'Retired local-agent feature bundled'
         assert bridge_class not in declared, 'Host bridge must not be loaded by the module class loader'
