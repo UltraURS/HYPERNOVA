@@ -72,7 +72,9 @@ final class ThemePage extends LinearLayout {
         paint.setStyle(Paint.Style.FILL);
         canvas.restore();
 
-        if (animate && Math.abs(getTranslationX()) < 1f) postInvalidateDelayed(100);
+        if (animate && getLayerType() == LAYER_TYPE_NONE && Math.abs(getTranslationX()) < 1f) {
+            postInvalidateDelayed(100);
+        }
     }
 
     private void paintGlow(Canvas canvas, RadialGradient color, float x, float y) {

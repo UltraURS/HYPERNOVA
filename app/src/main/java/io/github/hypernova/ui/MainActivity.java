@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.annotation.SuppressLint;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -25,17 +26,21 @@ import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -58,11 +63,16 @@ import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.update.OtaClientStatus;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /** Native views with Miuix-style surfaces and package-based preference pages. */
@@ -70,6 +80,8 @@ public final class MainActivity extends Activity {
     private static final String PACKAGE_PAGE = "package_page";
     private static final String FEATURE_ROW = "feature_row";
     private static final String REPOSITORY_URL = "https://github.com/UltraURS/HYPERNOVA";
+    private static final TimeInterpolator PAGE_EASE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    private static final long TAB_TRANSITION_MS = 250L;
     private static final List<String> NAV_PAGES = List.of("home", "settings", "about");
     private static final String[][] PACKAGES = {
         {"设置", "com.android.settings"}, {"系统界面", "com.android.systemui"},
@@ -83,17 +95,25 @@ public final class MainActivity extends Activity {
     private HypernovaApp app;
     private final Runnable connectionChanged = this::refreshConfiguration;
     private final Map<String, PageContent> pageCache = new HashMap<>();
+    private final Map<String, Drawable> appIcons = new ConcurrentHashMap<>();
+    private final Set<String> missingIcons = ConcurrentHashMap.newKeySet();
+    private final List<NavTab> navTabs = new ArrayList<>(3);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor();
     private LinearLayout body, navigation;
     private PageHost pageHost;
     private View swipeControl;
     private ValueAnimator pageAnimation;
+    private Runnable pendingTransition;
+    private Drawable defaultAppIcon;
     private String page = "home";
     private String searchQuery = "";
     private FeatureSearchMode searchMode = FeatureSearchMode.NAME;
     private int ink, muted, accent, surface;
     private int topInset, renderedApi, homeEnabledCount = -1;
-    private boolean saving, detail, homeNeedsRefresh;
-    private TextView notice, otaStatus;
+    private boolean saving, detail, homeNeedsRefresh, iconsPreloaded, pagesPrewarmed;
+    private volatile boolean destroyed;
+    private TextView notice, otaStatus, homeEnabledMetric;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -120,12 +140,14 @@ public final class MainActivity extends Activity {
         root.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
         navigation = new LinearLayout(this); navigation.setBackgroundColor(surface); navigation.setBaselineAligned(false);
         if (detail) navigation.setVisibility(View.GONE);
+        else buildNavigation();
         root.addView(navigation, new LinearLayout.LayoutParams(-1, -2));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
             view.setPadding(bars.left, 0, bars.right, Math.max(keyboard, detail ? bars.bottom : 0));
             topInset = bars.top;
+            for (PageContent cached : pageCache.values()) cached.view.setPadding(0, topInset, 0, 0);
             if (body != null) body.setPadding(0, topInset, 0, 0);
             if (pageHost.preview != null) pageHost.preview.view.setPadding(0, topInset, 0, 0);
             navigation.setVisibility(detail || insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
@@ -135,7 +157,10 @@ public final class MainActivity extends Activity {
         setContentView(root);
         int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(getResources().getBoolean(R.bool.light_system_bars) ? light : 0, light);
-        root.requestApplyInsets(); showPage(page);
+        root.requestApplyInsets();
+        if (!detail) preloadAppIcons();
+        showPage(page);
+        if (!detail) scheduleRootWarmUp();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -148,10 +173,11 @@ public final class MainActivity extends Activity {
         super.onStart();
         app.addConnectionListener(connectionChanged);
         refreshConfiguration();
+        if (!detail && pageCache.containsKey("home")) syncHomeMetrics();
     }
     @Override protected void onStop() {
         app.removeConnectionListener(connectionChanged);
-        if (pageAnimation != null) pageAnimation.cancel();
+        cancelPageTransition();
         pageHost.resetDrag();
         super.onStop();
     }
@@ -160,7 +186,11 @@ public final class MainActivity extends Activity {
         if (otaStatus != null) otaStatus.setText(OtaClientStatus.describe(this));
     }
     @Override protected void onDestroy() {
-        if (pageAnimation != null) pageAnimation.cancel();
+        destroyed = true;
+        cancelPageTransition();
+        pageHost.recycleVelocityTracker();
+        iconExecutor.shutdownNow();
+        mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
     private boolean editable() {
@@ -174,9 +204,7 @@ public final class MainActivity extends Activity {
         if (remote == null && ModuleStatus.frameworkApi() > 0) return;
         if (preferences != remote || renderedApi != frameworkApi()) {
             preferences = remote;
-            pageCache.clear();
-            homeNeedsRefresh = false; homeEnabledCount = -1;
-            showPage(page);
+            rebuildPages();
         }
     }
 
@@ -212,32 +240,134 @@ public final class MainActivity extends Activity {
         return null;
     }
     private void showPage(String selected) {
-        if (pageAnimation != null) pageAnimation.cancel();
+        cancelPageTransition();
         pageHost.resetDrag();
         String previousPage = page;
         LinearLayout previousBody = body;
         String next = NAV_PAGES.contains(selected) || category(selected) != null ? selected : "home";
         if ("settings".equals(previousPage) && !previousPage.equals(next) && previousBody != null) dismissSearchKeyboard();
         notice = otaStatus = null;
-        pageHost.removeAllViews();
+        if (detail) {
+            pageHost.removeAllViews();
+            PageContent content = createPage(next);
+            pageHost.addView(content.view, new FrameLayout.LayoutParams(-1, -1));
+            content.view.setVisibility(View.VISIBLE);
+            selectPage(next, content);
+            return;
+        }
         PageContent content = pageContent(next);
-        pageHost.addView(content.view, new FrameLayout.LayoutParams(-1, -1));
+        attachIfNeeded(content.view);
+        boolean animate = previousBody != null && previousBody != content.view
+            && ValueAnimator.areAnimatorsEnabled() && pageHost.getWidth() > 0;
+        if (!animate) {
+            for (PageContent cached : pageCache.values()) {
+                if (cached != content) hidePage(cached.view);
+            }
+            content.view.setTranslationX(0f);
+            clearHardwareLayer(content.view);
+            content.view.setVisibility(View.VISIBLE);
+            selectPage(next, content);
+            updateNavSelection(next, next, 1f);
+            content.view.invalidate();
+            return;
+        }
+        for (PageContent cached : pageCache.values()) {
+            if (cached != content && cached.view != previousBody) hidePage(cached.view);
+        }
+        previousBody.setVisibility(View.VISIBLE);
+        previousBody.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        previousBody.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        content.view.setVisibility(View.VISIBLE);
         selectPage(next, content);
-        if (!detail && previousBody != null && !previousPage.equals(page)) pushPage(previousBody, previousPage);
+        pushPage(previousBody, previousPage, content.view, next);
     }
 
     private PageContent pageContent(String name) {
         if (!NAV_PAGES.contains(name)) return createPage(name);
-        if ("home".equals(name)) {
-            int enabledCount = enabledFeatureCount();
-            if (homeNeedsRefresh || (pageCache.containsKey(name) && enabledCount != homeEnabledCount)) {
-                pageCache.remove(name);
+        PageContent content = pageCache.get(name);
+        if (content == null) {
+            content = createPage(name);
+            pageCache.put(name, content);
+            if ("home".equals(name)) {
+                homeEnabledCount = enabledFeatureCount();
+                homeNeedsRefresh = false;
             }
-            homeNeedsRefresh = false;
+        } else if ("home".equals(name)) {
+            syncHomeMetrics();
         }
-        PageContent content = pageCache.computeIfAbsent(name, this::createPage);
-        if ("home".equals(name)) homeEnabledCount = enabledFeatureCount();
         return content;
+    }
+
+    private void syncHomeMetrics() {
+        int enabled = enabledFeatureCount();
+        if (!homeNeedsRefresh && enabled == homeEnabledCount) return;
+        homeEnabledCount = enabled;
+        homeNeedsRefresh = false;
+        if (homeEnabledMetric != null) {
+            homeEnabledMetric.setText(preferences != null ? Integer.toString(enabled) : "—");
+        }
+    }
+
+    private void rebuildPages() {
+        cancelPageTransition();
+        pageHost.resetDrag();
+        pageHost.removeAllViews();
+        pageCache.clear();
+        body = null;
+        swipeControl = null;
+        homeEnabledMetric = null;
+        homeNeedsRefresh = false;
+        homeEnabledCount = -1;
+        pagesPrewarmed = false;
+        showPage(page);
+        if (!detail) scheduleRootWarmUp();
+    }
+
+    private void scheduleRootWarmUp() {
+        if (destroyed || detail || pagesPrewarmed) return;
+        Looper.myQueue().addIdleHandler(() -> {
+            if (destroyed || isFinishing() || isDestroyed() || detail) return false;
+            for (String name : NAV_PAGES) {
+                if (!pageCache.containsKey(name)) {
+                    PageContent content = createPage(name);
+                    pageCache.put(name, content);
+                    if ("home".equals(name)) {
+                        homeEnabledCount = enabledFeatureCount();
+                        homeNeedsRefresh = false;
+                    }
+                    if (!name.equals(page)) hidePage(content.view);
+                    attachIfNeeded(content.view);
+                    return true;
+                }
+            }
+            pagesPrewarmed = true;
+            return false;
+        });
+    }
+
+    private void attachIfNeeded(View view) {
+        if (view.getParent() == null) pageHost.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private static void hidePage(View view) {
+        if (view == null) return;
+        view.setVisibility(View.INVISIBLE);
+        view.setTranslationX(0f);
+        clearHardwareLayer(view);
+        if (view instanceof ViewGroup group) group.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+
+    private static void enableHardwareLayer(View view) {
+        if (view != null && view.getLayerType() != View.LAYER_TYPE_HARDWARE) {
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        }
+    }
+
+    private static void clearHardwareLayer(View view) {
+        if (view != null && view.getLayerType() != View.LAYER_TYPE_NONE) {
+            view.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
     }
 
     private PageContent createPage(String name) {
@@ -269,41 +399,120 @@ public final class MainActivity extends Activity {
             body.setFocusableInTouchMode(true);
             body.requestFocus();
         }
-        navigation.removeAllViews();
-        nav("home", "首页", R.drawable.ic_home, "home".equals(page));
-        nav("settings", "设置", R.drawable.ic_settings, detail || "settings".equals(page));
-        nav("about", "关于", R.drawable.ic_info, "about".equals(page));
     }
 
-    private void pushPage(View previous, String previousPage) {
-        if (!ValueAnimator.areAnimatorsEnabled() || pageHost.getWidth() == 0) return;
-        int direction = Integer.signum(NAV_PAGES.indexOf(page) - NAV_PAGES.indexOf(previousPage));
+    private void cancelPageTransition() {
+        if (pendingTransition != null) {
+            Runnable cancel = pendingTransition;
+            pendingTransition = null;
+            cancel.run();
+        }
+        if (pageAnimation != null) pageAnimation.cancel();
+    }
+
+    private void pushPage(View previous, String previousPage, View nextView, String nextPage) {
+        int direction = Integer.signum(NAV_PAGES.indexOf(nextPage) - NAV_PAGES.indexOf(previousPage));
         float gap = pageHost.getWidth() * (pageHost.isRtl() ? -direction : direction);
-        previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        pageHost.addView(previous, 0, new FrameLayout.LayoutParams(-1, -1));
-        positionPages(previous, body, 0f, gap);
-        settlePages(previous, body, gap, -gap, previous);
+        positionPages(previous, nextView, 0f, gap);
+        updateNavSelection(previousPage, nextPage, 0f);
+        startWhenLaidOut(nextView,
+            () -> settlePages(previous, nextView, gap, -gap, previous, previousPage, nextPage, 0f, TAB_TRANSITION_MS),
+            () -> finishTransition(previous, nextView, gap, -gap, previous, nextPage));
     }
 
-    private void settlePages(View first, View second, float gap, float end, View departing) {
-        float start = first.getTranslationX();
-        if (!ValueAnimator.areAnimatorsEnabled() || start == end) {
-            positionPages(first, second, end, gap);
-            pageHost.removeView(departing);
+    private void startWhenLaidOut(View target, Runnable onReady, Runnable onCancel) {
+        if (target.isLaidOut() && target.getWidth() > 0) {
+            onReady.run();
             return;
         }
+        ViewTreeObserver observer = target.getViewTreeObserver();
+        ViewTreeObserver.OnPreDrawListener[] listener = new ViewTreeObserver.OnPreDrawListener[1];
+        listener[0] = () -> {
+            if (target.getViewTreeObserver().isAlive()) target.getViewTreeObserver().removeOnPreDrawListener(listener[0]);
+            pendingTransition = null;
+            if (!destroyed) onReady.run();
+            return true;
+        };
+        pendingTransition = () -> {
+            if (observer.isAlive()) observer.removeOnPreDrawListener(listener[0]);
+            onCancel.run();
+        };
+        observer.addOnPreDrawListener(listener[0]);
+    }
+
+    private void settlePages(View baseView, View adjacentView, float gap, float end, View departing,
+                             String basePage, String adjacentPage, float velocityX, long fixedDurationMs) {
+        float start = baseView.getTranslationX();
+        String finalPage = Math.abs(end) > 0f ? adjacentPage : basePage;
+        if (!ValueAnimator.areAnimatorsEnabled() || start == end || gap == 0f) {
+            finishTransition(baseView, adjacentView, gap, end, departing, finalPage);
+            return;
+        }
+        enableHardwareLayer(baseView);
+        enableHardwareLayer(adjacentView);
+        long duration = fixedDurationMs > 0
+            ? fixedDurationMs
+            : swipeSettleDuration(start, end, gap, velocityX);
         ValueAnimator animation = ValueAnimator.ofFloat(start, end);
-        animation.addUpdateListener(frame -> positionPages(first, second, (float) frame.getAnimatedValue(), gap));
-        animation.setDuration(Math.round(80 + 100 * Math.abs(end - start) / Math.abs(gap)));
-        animation.setInterpolator(new DecelerateInterpolator(1.4f));
+        animation.addUpdateListener(frame -> {
+            float offset = (float) frame.getAnimatedValue();
+            positionPages(baseView, adjacentView, offset, gap);
+            updateNavSelection(basePage, adjacentPage, Math.min(1f, Math.abs(offset) / Math.abs(gap)));
+        });
+        animation.setDuration(duration);
+        animation.setInterpolator(PAGE_EASE);
         animation.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animator) {
-                positionPages(first, second, end, gap);
-                pageHost.removeView(departing);
+                finishTransition(baseView, adjacentView, gap, end, departing, finalPage);
                 if (pageAnimation == animation) pageAnimation = null;
             }
         });
-        pageAnimation = animation; animation.start();
+        pageAnimation = animation;
+        animation.start();
+    }
+
+    private void finishTransition(View baseView, View adjacentView, float gap, float end, View departing, String finalPage) {
+        positionPages(baseView, adjacentView, end, gap);
+        clearHardwareLayer(baseView);
+        clearHardwareLayer(adjacentView);
+        hidePage(departing);
+        View kept = departing == baseView ? adjacentView : baseView;
+        kept.setTranslationX(0f);
+        kept.setVisibility(View.VISIBLE);
+        kept.invalidate();
+        updateNavSelection(finalPage, finalPage, 1f);
+    }
+
+    private void settleOverscroll(View target) {
+        float start = target.getTranslationX();
+        if (!ValueAnimator.areAnimatorsEnabled() || start == 0f) {
+            target.setTranslationX(0f);
+            clearHardwareLayer(target);
+            target.invalidate();
+            return;
+        }
+        enableHardwareLayer(target);
+        ValueAnimator animation = ValueAnimator.ofFloat(start, 0f);
+        animation.setDuration(220L);
+        animation.setInterpolator(PAGE_EASE);
+        animation.addUpdateListener(frame -> target.setTranslationX((float) frame.getAnimatedValue()));
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animator) {
+                target.setTranslationX(0f);
+                clearHardwareLayer(target);
+                target.invalidate();
+                if (pageAnimation == animation) pageAnimation = null;
+            }
+        });
+        pageAnimation = animation;
+        animation.start();
+    }
+
+    private static long swipeSettleDuration(float start, float end, float gap, float velocityX) {
+        float ratio = Math.min(1f, Math.abs(end - start) / Math.max(1f, Math.abs(gap)));
+        float speed = Math.abs(velocityX);
+        float velocityFactor = speed > 0f ? Math.max(0.65f, Math.min(1f, 1800f / Math.max(1800f, speed))) : 1f;
+        return Math.round(Math.max(130f, Math.min(280f, (150f + 130f * ratio) * velocityFactor)));
     }
 
     private static void positionPages(View first, View second, float offset, float gap) {
@@ -312,6 +521,7 @@ public final class MainActivity extends Activity {
     }
 
     private record PageContent(LinearLayout view, View swipeControl) { }
+    private record NavTab(String target, LinearLayout container, Drawable icon, TextView label) { }
 
     private void toolbar(LinearLayout parent, String title, boolean showBack) {
         FrameLayout bar = new FrameLayout(this);
@@ -355,10 +565,13 @@ public final class MainActivity extends Activity {
         status.addView(summary, new FrameLayout.LayoutParams(-1, -2)); content.addView(status);
 
         int enabled = enabledFeatureCount();
+        homeEnabledCount = enabled;
         LinearLayout metrics = new LinearLayout(this);
         LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, -2, 1); first.setMarginEnd(dp(6));
         LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1); second.setMarginStart(dp(6));
-        metrics.addView(metric(preferences != null ? Integer.toString(enabled) : "—", "已开启功能 / " + Feature.values().length), first);
+        LinearLayout enabledCard = metric(preferences != null ? Integer.toString(enabled) : "—", "已开启功能 / " + Feature.values().length);
+        homeEnabledMetric = (TextView) enabledCard.getChildAt(0);
+        metrics.addView(enabledCard, first);
         metrics.addView(metric(active ? Integer.toString(api) : "—", "框架 API"), second);
         LinearLayout.LayoutParams metricParams = new LinearLayout.LayoutParams(-1, -2); metricParams.topMargin = dp(12); metricParams.bottomMargin = dp(12);
         content.addView(metrics, metricParams);
@@ -625,12 +838,72 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, "未找到可打开链接的浏览器", Toast.LENGTH_SHORT).show();
         }
     }
+    private void preloadAppIcons() {
+        if (iconsPreloaded || destroyed) return;
+        iconsPreloaded = true;
+        PackageManager pm = getPackageManager();
+        iconExecutor.execute(() -> {
+            for (String[] target : PACKAGES) {
+                if (destroyed) return;
+                loadPackageIcon(pm, target[1]);
+            }
+        });
+    }
+
+    private Drawable loadPackageIcon(PackageManager pm, String packageName) {
+        Drawable cached = appIcons.get(packageName);
+        if (cached != null || missingIcons.contains(packageName)) return cached;
+        try {
+            Drawable icon = pm.getApplicationIcon(packageName);
+            appIcons.put(packageName, icon);
+            return icon;
+        } catch (PackageManager.NameNotFoundException missing) {
+            missingIcons.add(packageName);
+            return null;
+        }
+    }
+
+    private Drawable copyDrawable(Drawable source) {
+        if (source == null) return null;
+        Drawable.ConstantState state = source.getConstantState();
+        return state != null ? state.newDrawable(getResources()) : source;
+    }
+
+    private Drawable defaultAppIcon() {
+        if (defaultAppIcon == null) defaultAppIcon = getPackageManager().getDefaultActivityIcon();
+        return copyDrawable(defaultAppIcon);
+    }
+
+    private void bindPackageIcon(ImageView image, String packageName) {
+        Drawable cached = copyDrawable(appIcons.get(packageName));
+        if (cached != null) {
+            image.setImageDrawable(cached);
+            return;
+        }
+        if (missingIcons.contains(packageName)) {
+            image.setImageDrawable(defaultAppIcon());
+            return;
+        }
+        image.setImageDrawable(defaultAppIcon());
+        image.setTag(packageName);
+        if (destroyed || iconExecutor.isShutdown()) return;
+        PackageManager pm = getPackageManager();
+        iconExecutor.execute(() -> {
+            Drawable loaded = loadPackageIcon(pm, packageName);
+            if (destroyed || loaded == null) return;
+            mainHandler.post(() -> {
+                if (!destroyed && packageName.equals(image.getTag())) {
+                    image.setImageDrawable(copyDrawable(loaded));
+                }
+            });
+        });
+    }
+
     private LinearLayout packageIdentity(String[] target, boolean arrow) {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(18), dp(18), dp(18), dp(18)); row.setMinimumHeight(dp(84));
         ImageView image = new ImageView(this);
-        try { image.setImageDrawable(getPackageManager().getApplicationIcon(target[1])); }
-        catch (PackageManager.NameNotFoundException missing) { image.setImageDrawable(getPackageManager().getDefaultActivityIcon()); }
+        bindPackageIcon(image, target[1]);
         row.addView(image, new LinearLayout.LayoutParams(dp(42), dp(42)));
         LinearLayout labels = column(); TextView title = text(target[0], 18, ink, true);
         labels.addView(title); TextView name = text(target[1], 13, muted, false);
@@ -714,18 +987,58 @@ public final class MainActivity extends Activity {
     private void saved(String message) { if (notice != null) notice.setText(message); }
     private void saveFailed() {
         preferences = null;
-        pageCache.clear(); homeNeedsRefresh = false; homeEnabledCount = -1;
-        showPage(page); Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_LONG).show();
+        rebuildPages();
+        Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_LONG).show();
     }
-    private void nav(String target, String label, int resource, boolean selected) {
+    private void buildNavigation() {
+        navTabs.clear();
+        navigation.removeAllViews();
+        nav("home", "首页", R.drawable.ic_home);
+        nav("settings", "设置", R.drawable.ic_settings);
+        nav("about", "关于", R.drawable.ic_info);
+        updateNavSelection(page, page, 1f);
+    }
+    private void nav(String target, String label, int resource) {
         LinearLayout item = column(); item.setGravity(Gravity.CENTER); item.setMinimumHeight(dp(64));
         item.setPadding(dp(8), dp(7), dp(8), dp(6)); item.setBackground(ripple(surface));
-        item.addView(icon(resource, selected ? ink : muted), new LinearLayout.LayoutParams(dp(25), dp(25)));
-        TextView caption = text(label, 12, selected ? ink : muted, false); caption.setGravity(Gravity.CENTER); caption.setIncludeFontPadding(false);
+        Drawable drawable = getDrawable(resource).mutate(); drawable.setTint(muted);
+        ImageView iconView = new ImageView(this); iconView.setImageDrawable(drawable);
+        item.addView(iconView, new LinearLayout.LayoutParams(dp(25), dp(25)));
+        TextView caption = text(label, 12, muted, false); caption.setGravity(Gravity.CENTER); caption.setIncludeFontPadding(false);
         caption.setPadding(0, dp(4), 0, 0); item.addView(caption, new LinearLayout.LayoutParams(-2, -2));
-        item.setSelected(selected); item.setContentDescription(label);
+        item.setContentDescription(label);
         item.setOnClickListener(view -> { if (!target.equals(page)) showPage(target); });
         navigation.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        navTabs.add(new NavTab(target, item, drawable, caption));
+    }
+    private void updateNavSelection(String fromPage, String toPage, float fraction) {
+        if (detail || navTabs.isEmpty()) return;
+        float clamped = Math.max(0f, Math.min(1f, fraction));
+        String activeFrom = category(fromPage) != null ? "settings" : fromPage;
+        String activeTo = category(toPage) != null ? "settings" : toPage;
+        for (NavTab tab : navTabs) {
+            float weight;
+            if (activeFrom.equals(activeTo)) weight = tab.target.equals(activeTo) ? 1f : 0f;
+            else if (tab.target.equals(activeTo)) weight = clamped;
+            else if (tab.target.equals(activeFrom)) weight = 1f - clamped;
+            else weight = 0f;
+            int color = blendColor(muted, ink, weight);
+            if (tab.label.getCurrentTextColor() != color) {
+                tab.icon.setTint(color);
+                tab.label.setTextColor(color);
+            }
+            boolean selected = tab.target.equals(clamped >= 0.5f ? activeTo : activeFrom);
+            if (tab.container.isSelected() != selected) tab.container.setSelected(selected);
+        }
+    }
+    private static int blendColor(int start, int end, float fraction) {
+        if (fraction <= 0f) return start;
+        if (fraction >= 1f) return end;
+        int a = Math.round(Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * fraction);
+        int r = Math.round(Color.red(start) + (Color.red(end) - Color.red(start)) * fraction);
+        int g = Math.round(Color.green(start) + (Color.green(end) - Color.green(start)) * fraction);
+        int b = Math.round(Color.blue(start) + (Color.blue(end) - Color.blue(start)) * fraction);
+        return Color.argb(a, r, g, b);
     }
     private ImageView icon(int resource, int color) {
         ImageView image = new ImageView(this); Drawable drawable = getDrawable(resource).mutate(); drawable.setTint(color); image.setImageDrawable(drawable); return image;
@@ -733,22 +1046,33 @@ public final class MainActivity extends Activity {
     // The navigation buttons expose the equivalent actions to accessibility services.
     @SuppressLint("ClickableViewAccessibility")
     private final class PageHost extends FrameLayout {
-        private final NavigationSwipe swipe = new NavigationSwipe(
-            ViewConfiguration.get(MainActivity.this).getScaledTouchSlop(), dp(64));
+        private final NavigationSwipe swipe;
+        private final float flingVelocity;
+        private final float maxFlingVelocity;
         private final Rect controlBounds = new Rect();
+        private VelocityTracker velocityTracker;
         private PageContent preview;
         private String previewName;
         private float gap;
 
-        PageHost() { super(MainActivity.this); }
+        PageHost() {
+            super(MainActivity.this);
+            ViewConfiguration config = ViewConfiguration.get(MainActivity.this);
+            swipe = new NavigationSwipe(config.getScaledTouchSlop(), dp(64));
+            flingVelocity = Math.max(config.getScaledMinimumFlingVelocity(), dp(240));
+            maxFlingVelocity = config.getScaledMaximumFlingVelocity();
+        }
 
         boolean isRtl() { return getLayoutDirection() == View.LAYOUT_DIRECTION_RTL; }
 
         @Override public boolean onInterceptTouchEvent(MotionEvent event) {
             if (detail) return false;
-            if (pageAnimation != null) return true;
+            if (pageAnimation != null || pendingTransition != null) return true;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN -> {
+                    if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
+                    else velocityTracker.clear();
+                    velocityTracker.addMovement(event);
                     WindowInsets insets = getRootWindowInsets();
                     Insets edges = insets == null ? Insets.NONE : insets.getInsets(WindowInsets.Type.systemGestures());
                     float x = event.getX(), y = event.getY();
@@ -759,7 +1083,10 @@ public final class MainActivity extends Activity {
                     }
                     swipe.start(x, y, eligible);
                 }
-                case MotionEvent.ACTION_MOVE -> { return drag(event); }
+                case MotionEvent.ACTION_MOVE -> {
+                    trackVelocity(event);
+                    return drag(event);
+                }
                 case MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> resetDrag();
             }
             return false;
@@ -767,32 +1094,58 @@ public final class MainActivity extends Activity {
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (detail) return super.onTouchEvent(event);
-            if (pageAnimation != null) return true;
+            if (pageAnimation != null || pendingTransition != null) return true;
+            trackVelocity(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE -> drag(event);
                 case MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
                     swipe.cancel();
-                    finishDrag(false);
+                    finishDrag(false, 0f);
+                    recycleVelocityTracker();
                 }
                 case MotionEvent.ACTION_UP -> {
                     drag(event);
-                    finishDrag(swipe.finish(event.getX()));
+                    float velocityX = 0f;
+                    if (velocityTracker != null) {
+                        velocityTracker.computeCurrentVelocity(1000, maxFlingVelocity);
+                        velocityX = velocityTracker.getXVelocity();
+                    }
+                    finishDrag(swipe.finish(event.getX(), velocityX, flingVelocity), velocityX);
+                    recycleVelocityTracker();
                 }
             }
             return true;
+        }
+
+        private void trackVelocity(MotionEvent event) {
+            if (velocityTracker != null) velocityTracker.addMovement(event);
+        }
+
+        void recycleVelocityTracker() {
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
         }
 
         private boolean drag(MotionEvent event) {
             if (!swipe.intercept(event.getX(), event.getY()) || getWidth() == 0) return false;
             float offset = swipe.offset(event.getX());
             if (offset == 0f) {
+                if (body != null) body.setTranslationX(0f);
                 if (preview != null) positionPages(body, preview.view, 0f, gap);
+                updateNavSelection(page, page, 1f);
                 return true;
             }
             int step = offset < 0f ? 1 : -1;
             int next = NAV_PAGES.indexOf(page) + (isRtl() ? -step : step);
             if (next < 0 || next >= NAV_PAGES.size()) {
-                removePreview();
+                hidePreviewOnly();
+                if (body != null) {
+                    enableHardwareLayer(body);
+                    body.setTranslationX(NavigationSwipe.rubberBand(offset, getWidth() * 0.24f));
+                }
+                updateNavSelection(page, page, 1f);
                 return true;
             }
 
@@ -800,41 +1153,63 @@ public final class MainActivity extends Activity {
             gap = step * getWidth();
             offset = Math.max(-getWidth(), Math.min(getWidth(), offset));
             if (!target.equals(previewName)) {
-                removePreview();
+                hidePreviewOnly();
                 preview = pageContent(target);
                 previewName = target;
+                attachIfNeeded(preview.view);
                 preview.view.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 preview.view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                addView(preview.view, new FrameLayout.LayoutParams(-1, -1));
+                preview.view.setVisibility(View.VISIBLE);
             }
+            enableHardwareLayer(body);
+            enableHardwareLayer(preview.view);
             positionPages(body, preview.view, offset, gap);
+            updateNavSelection(page, target, Math.min(1f, Math.abs(offset) / Math.max(1f, getWidth())));
             return true;
         }
 
-        private void finishDrag(boolean accepted) {
-            if (preview == null) return;
+        private void finishDrag(boolean accepted, float velocityX) {
+            if (preview == null) {
+                if (body != null) {
+                    if (body.getTranslationX() != 0f) settleOverscroll(body);
+                    else clearHardwareLayer(body);
+                }
+                return;
+            }
             LinearLayout previous = body;
             PageContent adjacent = preview;
+            String source = page;
             String target = previewName;
             preview = null;
             previewName = null;
             if (accepted) {
                 if ("settings".equals(page)) dismissSearchKeyboard();
+                previous.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                 selectPage(target, adjacent);
             }
-            settlePages(previous, adjacent.view, gap, accepted ? -gap : 0f, accepted ? previous : adjacent.view);
+            settlePages(previous, adjacent.view, gap, accepted ? -gap : 0f,
+                accepted ? previous : adjacent.view, source, target, velocityX, 0L);
+        }
+
+        private void hidePreviewOnly() {
+            if (preview != null) hidePage(preview.view);
+            preview = null;
+            previewName = null;
         }
 
         private void removePreview() {
-            if (preview != null) removeView(preview.view);
-            preview = null;
-            previewName = null;
-            if (body != null) body.setTranslationX(0f);
+            hidePreviewOnly();
+            if (body != null) {
+                body.setTranslationX(0f);
+                clearHardwareLayer(body);
+            }
+            updateNavSelection(page, page, 1f);
         }
 
         void resetDrag() {
             swipe.cancel();
+            recycleVelocityTracker();
             removePreview();
         }
     }
