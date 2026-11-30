@@ -4,7 +4,7 @@ package io.github.hypernova.ui;
 import io.github.hypernova.config.Feature;
 import java.util.Locale;
 
-public enum FeatureSearchMode {
+enum FeatureSearchMode {
     NAME("开关名"),
     DESCRIPTION("功能描述"),
     ALL("全部");
