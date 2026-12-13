@@ -63,9 +63,9 @@ public final class CornerWheelModelTest {
     public void speedMultiplierScalesAngularVelocityAcrossPointOneToTwoX() {
         assertEquals(1, CornerWheelModel.clampSpeedTenths(0));
         assertEquals(20, CornerWheelModel.clampSpeedTenths(25));
-        assertEquals(0.64f, CornerWheelModel.effectiveSlotsPerSec(1), 0.001f);
-        assertEquals(6.4f, CornerWheelModel.effectiveSlotsPerSec(10), 0.001f);
-        assertEquals(12.8f, CornerWheelModel.effectiveSlotsPerSec(20), 0.001f);
+        assertEquals(0.96f, CornerWheelModel.effectiveSlotsPerSec(1), 0.001f);
+        assertEquals(9.6f, CornerWheelModel.effectiveSlotsPerSec(10), 0.001f);
+        assertEquals(19.2f, CornerWheelModel.effectiveSlotsPerSec(20), 0.001f);
 
         CornerWheelModel slow = new CornerWheelModel();
         slow.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(24, 2), 0L, 5);
@@ -119,6 +119,13 @@ public final class CornerWheelModelTest {
 
         RectBounds pill = model.currentActionPillRect();
         assertNotNull(pill);
+
+        // Moving through the empty gap between icon and popup must keep popup open without dismissing.
+        float bridgeX = (normalSlot.x + pill.centerX()) * 0.5f;
+        float bridgeY = (normalSlot.y - model.iconSizePx() * CornerWheelModel.HOVER_SCALE * 0.5f + pill.bottom) * 0.5f;
+        model.updatePointer(bridgeX, bridgeY, 1125L);
+        assertTrue(model.isHoverPopupShown());
+        assertFalse(model.isHoverPopupFocused());
 
         // Moving onto the pill focuses it and releasing toggles favorite.
         model.updatePointer(pill.centerX(), pill.centerY(), 1150L);

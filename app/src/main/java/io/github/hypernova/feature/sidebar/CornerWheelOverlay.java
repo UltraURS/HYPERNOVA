@@ -8,7 +8,9 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,16 +31,22 @@ import io.github.hypernova.feature.sidebar.CornerWheelModel.ScrollZone;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.TickResult;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.VisibleSlot;
 import io.github.hypernova.hook.HookLog;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Thread-safe controller managing per-session quarter-ring overlay views on Looper.getMainLooper().
- * Supports background dimming, compact staggered icons, top-layer gray scroll bars, and fade-in/out.
+ * Supports background dimming, icon grow/shrink transitions, feathered glass rims, pill fades, and wheel fade-in/out.
  */
 public final class CornerWheelOverlay {
     private static final int TYPE_NAVIGATION_BAR_PANEL = 2024;
     private static final long INTRO_ANIM_MILLIS = 140L;
     private static final long OUTRO_ANIM_MILLIS = 140L;
+    private static final long PILL_FADE_MILLIS = 120L;
     private static final long IDLE_WATCHDOG_MILLIS = 15000L;
 
     private final Context appContext;
@@ -130,6 +138,37 @@ public final class CornerWheelOverlay {
         }
     }
 
+    private static final class PillSnapshot {
+        final int virtualSlot;
+        final boolean actionPill;
+        final String label;
+        final boolean favorited;
+        boolean focused;
+        RectBounds bounds;
+        float alpha;
+
+        PillSnapshot(
+                int virtualSlot,
+                boolean actionPill,
+                String label,
+                boolean favorited,
+                boolean focused,
+                RectBounds bounds,
+                float alpha) {
+            this.virtualSlot = virtualSlot;
+            this.actionPill = actionPill;
+            this.label = label;
+            this.favorited = favorited;
+            this.focused = focused;
+            this.bounds = bounds;
+            this.alpha = alpha;
+        }
+
+        boolean matches(int slot, boolean isAction) {
+            return this.virtualSlot == slot && this.actionPill == isAction;
+        }
+    }
+
     @SuppressLint("ViewConstructor")
     private final class WheelCanvasView extends View {
         private final CornerWheelModel model = new CornerWheelModel();
@@ -137,7 +176,8 @@ public final class CornerWheelOverlay {
 
         private final Paint dimPaint = new Paint();
         private final Paint ringFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ringStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint innerRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint outerRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edgeIdlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edgeActivePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint edgeGlyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -153,18 +193,27 @@ public final class CornerWheelOverlay {
 
         private final Path ringPath = new Path();
         private final Path starPath = new Path();
+        private final RectF outerRimRect = new RectF();
+        private final RectF innerRimRect = new RectF();
         private final RectF iconDestRect = new RectF();
         private final RectF pillRectF = new RectF();
         private final RectF zoneRectF = new RectF();
+
+        private final Map<Integer, Float> animatedScales = new HashMap<>();
+        private final List<VisibleSlot> drawOrderScratch = new ArrayList<>(CornerWheelModel.VISIBLE_SLOTS + 2);
+
+        private PillSnapshot currentPill;
+        private PillSnapshot fadingOutPill;
 
         private boolean attached;
         private boolean closing;
         private float density = 1f;
         private long openedAtMs;
         private long closingAtMs;
+        private long lastFrameTickMs;
         private int maxDimAlpha = 0x55;
-        private int ringBaseFillAlpha = 0xEB;
-        private int ringBaseStrokeAlpha = 0x22;
+        private int innerRimBaseAlpha = 0x78;
+        private int outerRimBaseAlpha = 0x66;
         private boolean lastPopupFocused;
         private boolean hasOpenedHaptic;
 
@@ -180,9 +229,13 @@ public final class CornerWheelOverlay {
             public void doFrame(long frameTimeNanos) {
                 if (!attached) return;
                 long nowMs = SystemClock.uptimeMillis();
+                long dtMs = lastFrameTickMs > 0L ? Math.max(0L, Math.min(64L, nowMs - lastFrameTickMs)) : 16L;
+                lastFrameTickMs = nowMs;
+
                 if (closing) {
+                    boolean pillStillFading = advancePillAnimations(dtMs);
                     float progress = (nowMs - closingAtMs) / (float) OUTRO_ANIM_MILLIS;
-                    if (progress >= 1f) {
+                    if (progress >= 1f && !pillStillFading) {
                         postDetach();
                         return;
                     }
@@ -195,9 +248,11 @@ public final class CornerWheelOverlay {
                 if (tick.popupJustShown) {
                     performHaptic(HapticFeedbackConstants.LONG_PRESS);
                 }
+                boolean scalesAnimating = advanceIconScales(dtMs);
+                boolean pillsAnimating = advancePillAnimations(dtMs);
                 boolean introAnimating = nowMs - openedAtMs < INTRO_ANIM_MILLIS;
                 boolean awaitingPopup = model.hoveredEntry() != null && !model.isHoverPopupShown();
-                if (tick.animates || introAnimating || awaitingPopup) {
+                if (tick.animates || introAnimating || awaitingPopup || scalesAnimating || pillsAnimating) {
                     invalidate();
                     choreographer.postFrameCallback(this);
                 }
@@ -212,7 +267,8 @@ public final class CornerWheelOverlay {
         private void initPaints() {
             dimPaint.setStyle(Paint.Style.FILL);
             ringFillPaint.setStyle(Paint.Style.FILL);
-            ringStrokePaint.setStyle(Paint.Style.STROKE);
+            innerRimPaint.setStyle(Paint.Style.STROKE);
+            outerRimPaint.setStyle(Paint.Style.STROKE);
             edgeIdlePaint.setStyle(Paint.Style.FILL);
             edgeActivePaint.setStyle(Paint.Style.FILL);
             edgeGlyphPaint.setStyle(Paint.Style.STROKE);
@@ -235,7 +291,6 @@ public final class CornerWheelOverlay {
         boolean attachAndOpen(
                 Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
             this.density = density;
-            applyThemeColors();
 
             List<AppEntry> items = catalog.snapshotOrTriggerLoad(() -> {
                 if (!attached || closing) return;
@@ -243,6 +298,7 @@ public final class CornerWheelOverlay {
                 model.replaceEntries(refreshed, false);
                 if (model.hasPointer()) {
                     model.updatePointer(model.pointerX(), model.pointerY(), SystemClock.uptimeMillis());
+                    syncPillTargets();
                 }
                 invalidate();
                 scheduleFrame();
@@ -251,9 +307,16 @@ public final class CornerWheelOverlay {
             model.open(corner, screenWidth, screenHeight, density, items, nowMs, speedTenths);
             lastPopupFocused = false;
             openedAtMs = nowMs;
+            lastFrameTickMs = nowMs;
             closing = false;
-            buildRingPath(corner);
+            animatedScales.clear();
+            currentPill = null;
+            fadingOutPill = null;
+
+            buildRingGeometry(corner);
+            applyThemeColors();
             model.updatePointer(rawX, rawY, nowMs);
+            syncPillTargets();
 
             if (!attachOverlayWindow()) return false;
             if (!hasOpenedHaptic) {
@@ -274,8 +337,14 @@ public final class CornerWheelOverlay {
                 lastPopupFocused = focused;
                 if (focused) performHaptic(HapticFeedbackConstants.CLOCK_TICK);
             }
+            syncPillTargets();
             resetWatchdog();
-            if (changed || model.activeZone() != ScrollZone.NONE || model.hoveredEntry() != null) {
+            if (changed
+                    || model.activeZone() != ScrollZone.NONE
+                    || model.hoveredEntry() != null
+                    || !animatedScales.isEmpty()
+                    || currentPill != null
+                    || fadingOutPill != null) {
                 scheduleFrame();
                 invalidate();
             }
@@ -303,6 +372,10 @@ public final class CornerWheelOverlay {
             closing = true;
             closingAtMs = SystemClock.uptimeMillis();
             lastPopupFocused = false;
+            if (currentPill != null) {
+                fadingOutPill = currentPill;
+                currentPill = null;
+            }
             scheduleFrame();
             invalidate();
         }
@@ -353,6 +426,89 @@ public final class CornerWheelOverlay {
             super.onDetachedFromWindow();
         }
 
+        private boolean advanceIconScales(long dtMs) {
+            int hoveredSlot = model.hoveredVirtualSlot();
+            if (hoveredSlot != Integer.MIN_VALUE && !animatedScales.containsKey(hoveredSlot)) {
+                animatedScales.put(hoveredSlot, 1f);
+            }
+            if (animatedScales.isEmpty()) return false;
+
+            float blend = dtMs <= 0L ? 0f : 1f - (float) Math.exp(-dtMs / 44.0);
+            boolean active = false;
+            Iterator<Map.Entry<Integer, Float>> it = animatedScales.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<Integer, Float> entry = it.next();
+                float target = entry.getKey() == hoveredSlot ? CornerWheelModel.HOVER_SCALE : 1f;
+                float current = entry.getValue();
+                float next = current + (target - current) * blend;
+                if (Math.abs(target - next) < 0.003f) {
+                    if (target == 1f) {
+                        it.remove();
+                    } else {
+                        entry.setValue(target);
+                    }
+                } else {
+                    entry.setValue(next);
+                    active = true;
+                }
+            }
+            return active;
+        }
+
+        private void syncPillTargets() {
+            if (closing) return;
+            AppEntry hovered = model.hoveredEntry();
+            int slotId = model.hoveredVirtualSlot();
+            if (hovered == null || slotId == Integer.MIN_VALUE) {
+                if (currentPill != null) {
+                    fadingOutPill = currentPill;
+                    currentPill = null;
+                }
+                return;
+            }
+            boolean isAction = model.isHoverPopupShown();
+            RectBounds bounds = isAction ? model.currentActionPillRect() : model.currentTitlePillRect();
+            if (bounds == null) {
+                if (currentPill != null) {
+                    fadingOutPill = currentPill;
+                    currentPill = null;
+                }
+                return;
+            }
+            String label = isAction ? (hovered.favorited ? "取消收藏" : "收藏") : hovered.label;
+            boolean focused = isAction && model.isHoverPopupFocused();
+
+            if (currentPill != null && currentPill.matches(slotId, isAction)) {
+                currentPill.bounds = bounds;
+                currentPill.focused = focused;
+            } else {
+                if (currentPill != null && currentPill.alpha > 0.03f) {
+                    fadingOutPill = currentPill;
+                }
+                currentPill = new PillSnapshot(slotId, isAction, label, hovered.favorited, focused, bounds, 0f);
+            }
+        }
+
+        private boolean advancePillAnimations(long dtMs) {
+            syncPillTargets();
+            float step = dtMs <= 0L ? 0f : (dtMs / (float) PILL_FADE_MILLIS);
+            boolean animates = false;
+
+            if (currentPill != null && currentPill.alpha < 1f) {
+                currentPill.alpha = Math.min(1f, currentPill.alpha + step);
+                if (currentPill.alpha < 1f) animates = true;
+            }
+            if (fadingOutPill != null) {
+                fadingOutPill.alpha = Math.max(0f, fadingOutPill.alpha - step);
+                if (fadingOutPill.alpha <= 0.01f) {
+                    fadingOutPill = null;
+                } else {
+                    animates = true;
+                }
+            }
+            return animates;
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             if (!attached) return;
@@ -375,14 +531,18 @@ public final class CornerWheelOverlay {
             dimPaint.setAlpha(Math.round(maxDimAlpha * globalAlpha));
             canvas.drawRect(0f, 0f, getWidth(), getHeight(), dimPaint);
 
-            // 2. Quarter-ring surface + icons + top-layer gray scroll bars.
+            // 2. Feathered quarter-ring + glass arc rims + animated app icons + top-layer gray scroll bars.
             canvas.save();
             canvas.scale(animScale, animScale, model.pivotX(), model.pivotY());
 
-            ringFillPaint.setAlpha(Math.round(ringBaseFillAlpha * globalAlpha));
+            ringFillPaint.setAlpha(Math.round(255 * globalAlpha));
             canvas.drawPath(ringPath, ringFillPaint);
-            ringStrokePaint.setAlpha(Math.round(ringBaseStrokeAlpha * globalAlpha));
-            canvas.drawPath(ringPath, ringStrokePaint);
+
+            float sweepStart = model.corner() == Corner.RIGHT ? 180f : 270f;
+            outerRimPaint.setAlpha(Math.round(outerRimBaseAlpha * globalAlpha));
+            canvas.drawArc(outerRimRect, sweepStart, 90f, false, outerRimPaint);
+            innerRimPaint.setAlpha(Math.round(innerRimBaseAlpha * globalAlpha));
+            canvas.drawArc(innerRimRect, sweepStart, 90f, false, innerRimPaint);
 
             drawVisibleApps(canvas, globalAlpha);
             if (model.canRotate()) {
@@ -390,9 +550,12 @@ public final class CornerWheelOverlay {
             }
             canvas.restore();
 
-            // 3. Floating hover title or 1s favorite pill on top of everything.
-            if (!closing) {
-                drawFloatingPill(canvas, globalAlpha);
+            // 3. Fading-out and fading-in title/favorite pills above everything.
+            if (fadingOutPill != null) {
+                drawPillSnapshot(canvas, fadingOutPill, outroEased);
+            }
+            if (currentPill != null && !closing) {
+                drawPillSnapshot(canvas, currentPill, introEased);
             }
         }
 
@@ -463,27 +626,28 @@ public final class CornerWheelOverlay {
 
         private void drawVisibleApps(Canvas canvas, float globalAlpha) {
             float baseSize = model.iconSizePx();
-            List<VisibleSlot> slots = model.visibleSlots();
-            VisibleSlot hoveredSlot = null;
-            for (VisibleSlot slot : slots) {
-                if (slot.hovered) {
-                    hoveredSlot = slot;
-                    continue;
-                }
-                drawSingleSlot(canvas, slot, baseSize, globalAlpha);
-            }
-            if (hoveredSlot != null) {
-                drawSingleSlot(canvas, hoveredSlot, baseSize, globalAlpha);
+            drawOrderScratch.clear();
+            drawOrderScratch.addAll(model.visibleSlots());
+            drawOrderScratch.sort(Comparator.comparingDouble(slot -> displayScaleForSlot(slot.virtualSlot)));
+            for (VisibleSlot slot : drawOrderScratch) {
+                drawSingleSlot(canvas, slot, baseSize, displayScaleForSlot(slot.virtualSlot), globalAlpha);
             }
         }
 
-        private void drawSingleSlot(Canvas canvas, VisibleSlot slot, float baseSize, float globalAlpha) {
+        private float displayScaleForSlot(int virtualSlot) {
+            Float s = animatedScales.get(virtualSlot);
+            return s != null ? s : 1f;
+        }
+
+        private void drawSingleSlot(
+                Canvas canvas, VisibleSlot slot, float baseSize, float displayScale, float globalAlpha) {
             float drawAlpha = slot.alpha * globalAlpha;
             if (drawAlpha <= 0.02f) return;
 
-            float half = (baseSize * slot.scale) * 0.5f;
-            if (slot.hovered) {
-                hoverGlowPaint.setAlpha(Math.round(52 * drawAlpha));
+            float half = (baseSize * displayScale) * 0.5f;
+            float highlightT = Math.max(0f, Math.min(1f, (displayScale - 1f) / (CornerWheelModel.HOVER_SCALE - 1f)));
+            if (highlightT > 0.02f) {
+                hoverGlowPaint.setAlpha(Math.round(52 * highlightT * drawAlpha));
                 canvas.drawCircle(slot.x, slot.y, half + 6f * density, hoverGlowPaint);
             }
 
@@ -499,69 +663,72 @@ public final class CornerWheelOverlay {
             }
         }
 
-        private void drawFloatingPill(Canvas canvas, float globalAlpha) {
-            AppEntry hovered = model.hoveredEntry();
-            if (hovered == null) return;
+        private void drawPillSnapshot(Canvas canvas, PillSnapshot pill, float masterAlpha) {
+            float effectiveAlpha = pill.alpha * masterAlpha;
+            if (effectiveAlpha <= 0.02f || pill.bounds == null) return;
+
+            float eased = 1f - (1f - pill.alpha) * (1f - pill.alpha);
+            float offsetY = (1f - eased) * 4f * density;
+            float scale = 0.94f + 0.06f * eased;
 
             int savedFillAlpha = pillFillPaint.getAlpha();
             int savedFocusAlpha = pillFocusPaint.getAlpha();
             int savedStrokeAlpha = pillStrokePaint.getAlpha();
             int savedTextAlpha = textPaint.getAlpha();
-            pillFillPaint.setAlpha(Math.round(savedFillAlpha * globalAlpha));
-            pillFocusPaint.setAlpha(Math.round(savedFocusAlpha * globalAlpha));
-            pillStrokePaint.setAlpha(Math.round(savedStrokeAlpha * globalAlpha));
-            textPaint.setAlpha(Math.round(savedTextAlpha * globalAlpha));
+            pillFillPaint.setAlpha(Math.round(savedFillAlpha * effectiveAlpha));
+            pillFocusPaint.setAlpha(Math.round(savedFocusAlpha * effectiveAlpha));
+            pillStrokePaint.setAlpha(Math.round(savedStrokeAlpha * effectiveAlpha));
+            textPaint.setAlpha(Math.round(savedTextAlpha * effectiveAlpha));
 
+            canvas.save();
             try {
-                if (model.isHoverPopupShown()) {
-                    RectBounds bounds = model.currentActionPillRect();
-                    if (bounds == null) return;
+                RectBounds bounds = pill.bounds;
+                canvas.translate(0f, offsetY);
+                canvas.scale(scale, scale, bounds.centerX(), bounds.bottom);
+
+                if (pill.actionPill) {
                     pillRectF.set(bounds.left, bounds.top, bounds.right, bounds.bottom);
                     float radius = bounds.height() * 0.5f;
-                    boolean focused = model.isHoverPopupFocused();
-                    canvas.drawRoundRect(pillRectF, radius, radius, focused ? pillFocusPaint : pillFillPaint);
+                    canvas.drawRoundRect(pillRectF, radius, radius, pill.focused ? pillFocusPaint : pillFillPaint);
                     canvas.drawRoundRect(pillRectF, radius, radius, pillStrokePaint);
 
                     float starRadius = 7.5f * density;
                     float starCenterX = bounds.left + 19f * density;
                     float starCenterY = bounds.centerY();
                     buildStarPath(starPath, starCenterX, starCenterY, starRadius, starRadius * 0.44f);
-                    if (hovered.favorited) {
-                        starFillPaint.setAlpha(Math.round(255 * globalAlpha));
+                    if (pill.favorited) {
+                        starFillPaint.setAlpha(Math.round(255 * effectiveAlpha));
                         canvas.drawPath(starPath, starFillPaint);
                     } else {
                         int savedStarAlpha = starOutlinePaint.getAlpha();
-                        starOutlinePaint.setAlpha(Math.round(savedStarAlpha * globalAlpha));
+                        starOutlinePaint.setAlpha(Math.round(savedStarAlpha * effectiveAlpha));
                         canvas.drawPath(starPath, starOutlinePaint);
                         starOutlinePaint.setAlpha(savedStarAlpha);
                     }
 
-                    String label = hovered.favorited ? "取消收藏" : "收藏";
                     textPaint.setTextSize(13f * density);
                     float textCenterX = (starCenterX + starRadius + bounds.right - 8f * density) * 0.5f;
                     Paint.FontMetrics fm = textPaint.getFontMetrics();
                     float baseline = bounds.centerY() - (fm.ascent + fm.descent) * 0.5f;
-                    canvas.drawText(label, textCenterX, baseline, textPaint);
-                    return;
+                    canvas.drawText(pill.label, textCenterX, baseline, textPaint);
+                } else {
+                    textPaint.setTextSize(12.5f * density);
+                    String ellipsized = TextUtils.ellipsize(
+                        pill.label, textPaint, bounds.width() - 20f * density, TextUtils.TruncateAt.END).toString();
+                    float textWidth = textPaint.measureText(ellipsized);
+                    float pillWidth = Math.max(44f * density, Math.min(bounds.width(), textWidth + 24f * density));
+                    float cx = bounds.centerX();
+                    pillRectF.set(cx - pillWidth * 0.5f, bounds.top, cx + pillWidth * 0.5f, bounds.bottom);
+                    float r = bounds.height() * 0.5f;
+                    canvas.drawRoundRect(pillRectF, r, r, pillFillPaint);
+                    canvas.drawRoundRect(pillRectF, r, r, pillStrokePaint);
+
+                    Paint.FontMetrics fm = textPaint.getFontMetrics();
+                    float baseline = bounds.centerY() - (fm.ascent + fm.descent) * 0.5f;
+                    canvas.drawText(ellipsized, pillRectF.centerX(), baseline, textPaint);
                 }
-
-                RectBounds titleBounds = model.currentTitlePillRect();
-                if (titleBounds == null) return;
-                textPaint.setTextSize(12.5f * density);
-                String ellipsized = TextUtils.ellipsize(
-                    hovered.label, textPaint, titleBounds.width() - 20f * density, TextUtils.TruncateAt.END).toString();
-                float textWidth = textPaint.measureText(ellipsized);
-                float pillWidth = Math.max(44f * density, Math.min(titleBounds.width(), textWidth + 24f * density));
-                float cx = titleBounds.centerX();
-                pillRectF.set(cx - pillWidth * 0.5f, titleBounds.top, cx + pillWidth * 0.5f, titleBounds.bottom);
-                float r = titleBounds.height() * 0.5f;
-                canvas.drawRoundRect(pillRectF, r, r, pillFillPaint);
-                canvas.drawRoundRect(pillRectF, r, r, pillStrokePaint);
-
-                Paint.FontMetrics fm = textPaint.getFontMetrics();
-                float baseline = titleBounds.centerY() - (fm.ascent + fm.descent) * 0.5f;
-                canvas.drawText(ellipsized, pillRectF.centerX(), baseline, textPaint);
             } finally {
+                canvas.restore();
                 pillFillPaint.setAlpha(savedFillAlpha);
                 pillFocusPaint.setAlpha(savedFocusAlpha);
                 pillStrokePaint.setAlpha(savedStrokeAlpha);
@@ -569,22 +736,29 @@ public final class CornerWheelOverlay {
             }
         }
 
-        private void buildRingPath(Corner corner) {
+        private void buildRingGeometry(Corner corner) {
             ringPath.reset();
             float px = model.pivotX();
             float py = model.pivotY();
             float rOut = model.ringOuterRadius();
             float rIn = model.ringInnerRadius();
-            RectF outerOval = new RectF(px - rOut, py - rOut, px + rOut, py + rOut);
-            RectF innerOval = new RectF(px - rIn, py - rIn, px + rIn, py + rIn);
+            float feather = 12f * density;
+            float rMin = Math.max(1f, rIn - feather);
+            float rMax = rOut + feather;
+
+            RectF outerBounds = new RectF(px - rMax, py - rMax, px + rMax, py + rMax);
+            RectF innerBounds = new RectF(px - rMin, py - rMin, px + rMin, py + rMin);
             if (corner == Corner.RIGHT) {
-                ringPath.arcTo(outerOval, 180f, 90f, true);
-                ringPath.arcTo(innerOval, 270f, -90f, false);
+                ringPath.arcTo(outerBounds, 180f, 90f, true);
+                ringPath.arcTo(innerBounds, 270f, -90f, false);
             } else {
-                ringPath.arcTo(outerOval, 270f, 90f, true);
-                ringPath.arcTo(innerOval, 360f, -90f, false);
+                ringPath.arcTo(outerBounds, 270f, 90f, true);
+                ringPath.arcTo(innerBounds, 360f, -90f, false);
             }
             ringPath.close();
+
+            outerRimRect.set(px - rOut, py - rOut, px + rOut, py + rOut);
+            innerRimRect.set(px - rIn, py - rIn, px + rIn, py + rIn);
         }
 
         private void applyThemeColors() {
@@ -593,11 +767,58 @@ public final class CornerWheelOverlay {
             dimPaint.setColor(0xFF000000);
             maxDimAlpha = dark ? 0x68 : 0x52;
 
-            ringFillPaint.setColor(dark ? 0xEA22252C : 0xEFEFF3F8);
-            ringBaseFillAlpha = dark ? 0xEA : 0xEF;
-            ringStrokePaint.setColor(dark ? 0x33FFFFFF : 0x22000000);
-            ringBaseStrokeAlpha = dark ? 0x33 : 0x22;
-            ringStrokePaint.setStrokeWidth(1.2f * density);
+            float px = model.pivotX();
+            float py = model.pivotY();
+            float rIn = model.ringInnerRadius();
+            float rOut = model.ringOuterRadius();
+            float band = Math.max(1f, rOut - rIn);
+            float feather = 12f * density;
+            float rMin = Math.max(1f, rIn - feather);
+            float rMax = rOut + feather;
+
+            int[] colors = dark
+                ? new int[] {
+                    0x00000000,
+                    0x00000000,
+                    0x38000000,
+                    0xC62C303A,
+                    0xEC22252C,
+                    0xEC22252C,
+                    0xC8282C35,
+                    0x44000000,
+                    0x00000000
+                }
+                : new int[] {
+                    0x00000000,
+                    0x00000000,
+                    0x24000000,
+                    0xCCF6F9FC,
+                    0xF2EFF3F8,
+                    0xF0EFF3F8,
+                    0xD8E8EEF5,
+                    0x32000000,
+                    0x00000000
+                };
+            float[] stops = new float[] {
+                0f,
+                rMin / rMax,
+                (rIn - 2f * density) / rMax,
+                rIn / rMax,
+                (rIn + band * 0.14f) / rMax,
+                (rIn + band * 0.86f) / rMax,
+                rOut / rMax,
+                (rOut + 3f * density) / rMax,
+                1f
+            };
+            ringFillPaint.setShader(new RadialGradient(px, py, rMax, colors, stops, Shader.TileMode.CLAMP));
+
+            innerRimPaint.setColor(dark ? 0x3AFFFFFF : 0x80FFFFFF);
+            innerRimBaseAlpha = dark ? 0x3A : 0x80;
+            innerRimPaint.setStrokeWidth(1.1f * density);
+
+            outerRimPaint.setColor(dark ? 0x30FFFFFF : 0x66FFFFFF);
+            outerRimBaseAlpha = dark ? 0x30 : 0x66;
+            outerRimPaint.setStrokeWidth(1.1f * density);
 
             edgeIdlePaint.setColor(dark ? 0x7A7C8492 : 0x6B8D95A2);
             edgeActivePaint.setColor(dark ? 0xDDD0D7E2 : 0xD45A626E);

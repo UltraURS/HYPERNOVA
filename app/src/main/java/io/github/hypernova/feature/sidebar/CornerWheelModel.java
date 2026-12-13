@@ -113,8 +113,8 @@ public final class CornerWheelModel {
     public static final float ARC_INSET_DEG = 6.5f;
     public static final float SLOT_STEP_DEG = (90f - 2f * ARC_INSET_DEG) / (VISIBLE_SLOTS - 1);
     public static final long HOVER_ACTION_MILLIS = 1000L;
-    /** 1.0x angular velocity in slots/second (2x of initial 0.3.0 baseline). */
-    public static final float BASE_SCROLL_SLOTS_PER_SEC = 6.4f;
+    /** 1.0x angular velocity in slots/second (1.5x faster than 0.3.1 baseline). */
+    public static final float BASE_SCROLL_SLOTS_PER_SEC = 9.6f;
     public static final float HOVER_SCALE = 1.20f;
 
     private static final float EDGE_ZONE_DP = 17f;
@@ -233,9 +233,16 @@ public final class CornerWheelModel {
 
         if (hoveredVirtualSlot != Integer.MIN_VALUE && hoverPopupShown) {
             RectBounds pill = currentActionPillRect();
-            if (pill != null && pill.contains(x, y, 4f * density)) {
+            VisibleSlot hoveredSlot = findVisibleSlot(hoveredVirtualSlot);
+            if (pill != null && pill.contains(x, y, 3f * density)) {
                 boolean changed = !hoverPopupFocused || activeZone != ScrollZone.NONE;
                 hoverPopupFocused = true;
+                activeZone = ScrollZone.NONE;
+                return changed;
+            }
+            if (hoveredSlot != null && isInPopupKeepAliveCorridor(hoveredSlot, pill, x, y)) {
+                boolean changed = hoverPopupFocused || activeZone != ScrollZone.NONE;
+                hoverPopupFocused = false;
                 activeZone = ScrollZone.NONE;
                 return changed;
             }
@@ -427,6 +434,22 @@ public final class CornerWheelModel {
         return entries.get(Math.floorMod(virtualSlot, entries.size()));
     }
 
+    private boolean isInPopupKeepAliveCorridor(VisibleSlot slot, RectBounds pill, float x, float y) {
+        float iconR = iconHitRadiusPx * HOVER_HYSTERESIS_FACTOR;
+        float dx = x - slot.x;
+        float dy = y - slot.y;
+        if (dx * dx + dy * dy <= iconR * iconR) return true;
+        if (pill == null) return false;
+        float bridgeTop = pill.bottom - 6f * density;
+        if (y < bridgeTop || y > slot.y) return false;
+        float spanY = Math.max(1f, slot.y - pill.bottom);
+        float t = clamp01((slot.y - y) / spanY);
+        float centerX = slot.x + (pill.centerX() - slot.x) * t;
+        float pillHalfW = pill.width() * 0.5f + 6f * density;
+        float halfWidth = iconR + (pillHalfW - iconR) * t;
+        return Math.abs(x - centerX) <= halfWidth;
+    }
+
     private void clearHover() {
         hoveredVirtualSlot = Integer.MIN_VALUE;
         hoverStartedAtMs = 0L;
@@ -450,6 +473,7 @@ public final class CornerWheelModel {
     public float scrollSlot() { return scrollSlot; }
     public int speedTenths() { return speedTenths; }
     public ScrollZone activeZone() { return activeZone; }
+    public int hoveredVirtualSlot() { return hoveredVirtualSlot; }
     public boolean isHoverPopupShown() { return hoverPopupShown; }
     public boolean isHoverPopupFocused() { return hoverPopupFocused; }
     public boolean hasPointer() { return hasPointer; }
