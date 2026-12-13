@@ -19,12 +19,13 @@ public final class CornerSwipeTrigger {
         CANCEL_WHEEL
     }
 
-    public static final float CORNER_WIDTH_RATIO = 0.14f;
-    public static final float MIN_CORNER_WIDTH_DP = 44f;
-    public static final float MIN_HOT_BAND_DP = 44f;
-    public static final float CONFIRM_DP = 14f;
-    public static final float MIN_ANGLE_DEG = 15f;
-    public static final float MAX_ANGLE_DEG = 75f;
+    public static final float CORNER_WIDTH_RATIO = 0.16f;
+    public static final float MIN_CORNER_WIDTH_DP = 52f;
+    public static final float MIN_HOT_BAND_DP = 52f;
+    public static final float CONFIRM_DP = 12f;
+    public static final float BOTTOM_MIN_ANGLE_DEG = 10f;
+    public static final float SIDE_MIN_ANGLE_DEG = 22f;
+    public static final float MAX_ANGLE_DEG = 78f;
 
     private State state = State.IDLE;
     private Corner corner;
@@ -32,6 +33,7 @@ public final class CornerSwipeTrigger {
     private float startX;
     private float startY;
     private float density = 1f;
+    private boolean sideStrip;
 
     public static boolean isPortrait(int screenWidth, int screenHeight) {
         return screenWidth > 0 && screenHeight > 0 && screenWidth < screenHeight;
@@ -58,6 +60,20 @@ public final class CornerSwipeTrigger {
             float hotHeightPx,
             boolean enabled,
             boolean unlocked) {
+        return onDown(pointerId, rawX, rawY, screenWidth, screenHeight, density, hotHeightPx, enabled, unlocked, false);
+    }
+
+    public Decision onDown(
+            int pointerId,
+            float rawX,
+            float rawY,
+            int screenWidth,
+            int screenHeight,
+            float density,
+            float hotHeightPx,
+            boolean enabled,
+            boolean unlocked,
+            boolean sideStrip) {
         reset();
         if (!enabled || !unlocked) return Decision.PASS_THROUGH;
         Corner detected = detectCorner(rawX, rawY, screenWidth, screenHeight, density, hotHeightPx);
@@ -68,6 +84,7 @@ public final class CornerSwipeTrigger {
         this.startX = rawX;
         this.startY = rawY;
         this.density = density;
+        this.sideStrip = sideStrip;
         return Decision.BUFFER_ARMING;
     }
 
@@ -101,7 +118,8 @@ public final class CornerSwipeTrigger {
             return Decision.ABANDON_REPLAY;
         }
         double angleDeg = Math.toDegrees(Math.atan2(inwardY, inwardX));
-        if (angleDeg >= MIN_ANGLE_DEG && angleDeg <= MAX_ANGLE_DEG) {
+        float minAngle = sideStrip ? SIDE_MIN_ANGLE_DEG : BOTTOM_MIN_ANGLE_DEG;
+        if (angleDeg >= minAngle && angleDeg <= MAX_ANGLE_DEG) {
             state = State.ACTIVE;
             return Decision.TRIGGER_WHEEL;
         }
@@ -158,6 +176,7 @@ public final class CornerSwipeTrigger {
         startX = 0f;
         startY = 0f;
         density = 1f;
+        sideStrip = false;
     }
 
     public State state() { return state; }

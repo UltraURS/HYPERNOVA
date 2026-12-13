@@ -24,7 +24,7 @@ enum FeatureSubmenu {
     CORNER_WHEEL_GROUP(
         "corner_wheel_group",
         "底角斜划",
-        "底角斜划开关，竖屏斜向内划呼出四分之一圆环小窗",
+        "底角斜划开关与轮盘转速（0.1x～2.0x），竖屏斜向内划呼出四分之一圆环小窗",
         "sidebar_freeform",
         Feature.CORNER_WHEEL
     ),

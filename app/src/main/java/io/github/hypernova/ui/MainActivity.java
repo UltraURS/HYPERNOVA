@@ -62,6 +62,7 @@ import io.github.hypernova.config.Feature;
 import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
 import io.github.hypernova.feature.power.PowerSaveRule;
+import io.github.hypernova.feature.sidebar.CornerWheelModel;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.update.OtaClientStatus;
 import java.util.ArrayList;
@@ -825,6 +826,7 @@ public final class MainActivity extends Activity {
             }
             if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options, scopeNote); }
             else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
+            else if (feature == Feature.CORNER_WHEEL) { divider(options); cornerWheelSpeedRow(options, scopeNote); }
         }
         for (FeatureSubmenu child : submenu.children()) {
             if (added) divider(options);
@@ -1036,6 +1038,15 @@ public final class MainActivity extends Activity {
             value -> String.format(Locale.ROOT, "触发电量 · %d%%", value),
             "未接通电源时自动开启普通省电模式的电池电量阈值，20% 至 80%",
             "未接通电源时，当电池电量严格低于该阈值自动打开普通省电模式。20%～80%，默认 20%；保存后重启手机生效。",
+            scopeNote);
+    }
+    private void cornerWheelSpeedRow(LinearLayout parent, String scopeNote) {
+        seekBarRow(parent, CornerWheelModel.SPEED_KEY,
+            CornerWheelModel.MIN_SPEED_TENTHS, CornerWheelModel.MAX_SPEED_TENTHS, 1, CornerWheelModel.DEFAULT_SPEED_TENTHS,
+            CornerWheelModel::clampSpeedTenths,
+            value -> String.format(Locale.ROOT, "轮盘转速 · %.1fx", value / 10f),
+            "底角斜划轮盘边缘滚动转速，0.1x 至 2.0x",
+            "控制手指移至底部或侧边灰色提示条时轮盘闭环转动的角速度。0.1x～2.0x，默认 1.0x；保存后重启手机生效。",
             scopeNote);
     }
     private void seekBarRow(LinearLayout parent, String key, int min, int max, int step, int defaultValue,

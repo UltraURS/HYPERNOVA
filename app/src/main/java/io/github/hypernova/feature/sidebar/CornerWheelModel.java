@@ -6,11 +6,16 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Pure-Java geometry and interaction state machine for the quarter-ring corner launcher wheel.
- * Coordinates ring tracks, closed-loop orange-zone rotation, 1-second favorite popups, and hit tests.
+ * Pure-Java geometry and interaction state machine for the compact quarter-ring corner wheel.
+ * Coordinates outer/inner ring tracks, closed-loop edge scrolling, 1-second popups, and hit tests.
  */
 public final class CornerWheelModel {
-    public enum OrangeZone { NONE, CLOCKWISE, COUNTERCLOCKWISE }
+    public static final String SPEED_KEY = "corner_wheel_speed_tenths";
+    public static final int MIN_SPEED_TENTHS = 1;
+    public static final int MAX_SPEED_TENTHS = 20;
+    public static final int DEFAULT_SPEED_TENTHS = 10;
+
+    public enum ScrollZone { NONE, CLOCKWISE, COUNTERCLOCKWISE }
 
     public enum ReleaseAction { NONE, LAUNCH_APP, TOGGLE_FAVORITE }
 
@@ -104,16 +109,17 @@ public final class CornerWheelModel {
         }
     }
 
-    public static final int VISIBLE_SLOTS = 9;
-    public static final float ARC_INSET_DEG = 8f;
+    public static final int VISIBLE_SLOTS = 13;
+    public static final float ARC_INSET_DEG = 6.5f;
     public static final float SLOT_STEP_DEG = (90f - 2f * ARC_INSET_DEG) / (VISIBLE_SLOTS - 1);
     public static final long HOVER_ACTION_MILLIS = 1000L;
-    public static final float SCROLL_SLOTS_PER_SEC = 3.2f;
-    public static final float HOVER_SCALE = 1.24f;
+    /** 1.0x angular velocity in slots/second (2x of initial 0.3.0 baseline). */
+    public static final float BASE_SCROLL_SLOTS_PER_SEC = 6.4f;
+    public static final float HOVER_SCALE = 1.20f;
 
-    private static final float EDGE_ZONE_DP = 28f;
-    private static final float ICON_SIZE_DP = 42f;
-    private static final float ICON_HIT_RADIUS_DP = 28f;
+    private static final float EDGE_ZONE_DP = 17f;
+    private static final float ICON_SIZE_DP = 37f;
+    private static final float ICON_HIT_RADIUS_DP = 22f;
     private static final float HOVER_HYSTERESIS_FACTOR = 1.15f;
     private static final float PILL_HEIGHT_DP = 36f;
     private static final float PILL_FAVORITE_WIDTH_DP = 88f;
@@ -138,32 +144,53 @@ public final class CornerWheelModel {
     private float iconHitRadiusPx;
     private float arcStartDeg;
     private float arcEndDeg;
+    private int speedTenths = DEFAULT_SPEED_TENTHS;
 
     private final List<AppEntry> entries = new ArrayList<>();
     private float scrollSlot;
     private float pointerX;
     private float pointerY;
     private boolean hasPointer;
-    private OrangeZone activeZone = OrangeZone.NONE;
+    private ScrollZone activeZone = ScrollZone.NONE;
     private int hoveredVirtualSlot = Integer.MIN_VALUE;
     private long hoverStartedAtMs;
     private boolean hoverPopupShown;
     private boolean hoverPopupFocused;
     private long lastTickMs;
 
+    public static int clampSpeedTenths(int value) {
+        return Math.max(MIN_SPEED_TENTHS, Math.min(MAX_SPEED_TENTHS, value));
+    }
+
+    public static float effectiveSlotsPerSec(int speedTenths) {
+        return BASE_SCROLL_SLOTS_PER_SEC * (clampSpeedTenths(speedTenths) / 10f);
+    }
+
     public void open(Corner corner, int screenWidth, int screenHeight, float density, List<AppEntry> items, long nowMs) {
+        open(corner, screenWidth, screenHeight, density, items, nowMs, DEFAULT_SPEED_TENTHS);
+    }
+
+    public void open(
+            Corner corner,
+            int screenWidth,
+            int screenHeight,
+            float density,
+            List<AppEntry> items,
+            long nowMs,
+            int speedTenths) {
         this.corner = corner != null ? corner : Corner.RIGHT;
         this.screenWidth = Math.max(1, screenWidth);
         this.screenHeight = Math.max(1, screenHeight);
         this.density = Math.max(0.5f, density);
+        this.speedTenths = clampSpeedTenths(speedTenths);
         this.pivotX = this.corner == Corner.RIGHT ? this.screenWidth : 0f;
         this.pivotY = this.screenHeight;
 
-        float minOuter = 270f * this.density;
-        this.ringOuterRadius = Math.min(this.screenWidth * 0.80f, Math.max(minOuter, this.screenWidth * 0.76f));
-        this.ringInnerRadius = this.ringOuterRadius * 0.39f;
-        this.outerTrackRadius = this.ringOuterRadius * 0.85f;
-        this.innerTrackRadius = this.ringOuterRadius * 0.59f;
+        float minOuter = 255f * this.density;
+        this.ringOuterRadius = Math.min(this.screenWidth * 0.72f, Math.max(minOuter, this.screenWidth * 0.70f));
+        this.ringInnerRadius = this.ringOuterRadius * 0.50f;
+        this.outerTrackRadius = this.ringOuterRadius * 0.87f;
+        this.innerTrackRadius = this.ringOuterRadius * 0.675f;
         this.edgeZonePx = EDGE_ZONE_DP * this.density;
         this.iconSizePx = ICON_SIZE_DP * this.density;
         this.iconHitRadiusPx = ICON_HIT_RADIUS_DP * this.density;
@@ -176,16 +203,23 @@ public final class CornerWheelModel {
             this.arcEndDeg = 360f - ARC_INSET_DEG;
         }
 
-        this.entries.clear();
-        if (items != null) this.entries.addAll(items);
-        this.scrollSlot = 0f;
+        replaceEntries(items, true);
         this.hasPointer = false;
-        this.activeZone = OrangeZone.NONE;
+        this.activeZone = ScrollZone.NONE;
         this.hoveredVirtualSlot = Integer.MIN_VALUE;
         this.hoverStartedAtMs = 0L;
         this.hoverPopupShown = false;
         this.hoverPopupFocused = false;
         this.lastTickMs = nowMs;
+    }
+
+    /** Updates the app list without resetting scroll/hover while async icons finish loading. */
+    public void replaceEntries(List<AppEntry> items, boolean resetScroll) {
+        this.entries.clear();
+        if (items != null) this.entries.addAll(items);
+        if (resetScroll || !canRotate()) {
+            this.scrollSlot = 0f;
+        }
     }
 
     public boolean canRotate() {
@@ -200,15 +234,15 @@ public final class CornerWheelModel {
         if (hoveredVirtualSlot != Integer.MIN_VALUE && hoverPopupShown) {
             RectBounds pill = currentActionPillRect();
             if (pill != null && pill.contains(x, y, 4f * density)) {
-                boolean changed = !hoverPopupFocused || activeZone != OrangeZone.NONE;
+                boolean changed = !hoverPopupFocused || activeZone != ScrollZone.NONE;
                 hoverPopupFocused = true;
-                activeZone = OrangeZone.NONE;
+                activeZone = ScrollZone.NONE;
                 return changed;
             }
         }
 
-        OrangeZone zone = hitTestOrangeZone(x, y);
-        if (zone != OrangeZone.NONE && canRotate()) {
+        ScrollZone zone = hitTestScrollZone(x, y);
+        if (zone != ScrollZone.NONE && canRotate()) {
             boolean changed = activeZone != zone
                 || hoveredVirtualSlot != Integer.MIN_VALUE
                 || hoverPopupShown
@@ -221,8 +255,8 @@ public final class CornerWheelModel {
         int prevHover = hoveredVirtualSlot;
         boolean prevPopup = hoverPopupShown;
         boolean prevFocus = hoverPopupFocused;
-        OrangeZone prevZone = activeZone;
-        activeZone = OrangeZone.NONE;
+        ScrollZone prevZone = activeZone;
+        activeZone = ScrollZone.NONE;
         hoverPopupFocused = false;
 
         int matched = findHoveredSlot(x, y, prevHover);
@@ -243,9 +277,9 @@ public final class CornerWheelModel {
         lastTickMs = nowMs;
 
         boolean scrolled = false;
-        if (activeZone != OrangeZone.NONE && canRotate() && deltaMs > 0L) {
-            float dir = activeZone == OrangeZone.CLOCKWISE ? 1f : -1f;
-            scrollSlot += dir * SCROLL_SLOTS_PER_SEC * (deltaMs / 1000f);
+        if (activeZone != ScrollZone.NONE && canRotate() && deltaMs > 0L) {
+            float dir = activeZone == ScrollZone.CLOCKWISE ? 1f : -1f;
+            scrollSlot += dir * effectiveSlotsPerSec(speedTenths) * (deltaMs / 1000f);
             float period = 2f * entries.size();
             if (scrollSlot >= period || scrollSlot <= -period) {
                 scrollSlot = ((scrollSlot % period) + period) % period;
@@ -255,7 +289,7 @@ public final class CornerWheelModel {
 
         boolean popupJustShown = false;
         if (hoveredVirtualSlot != Integer.MIN_VALUE
-                && activeZone == OrangeZone.NONE
+                && activeZone == ScrollZone.NONE
                 && !hoverPopupShown
                 && nowMs - hoverStartedAtMs >= HOVER_ACTION_MILLIS) {
             hoverPopupShown = true;
@@ -321,23 +355,23 @@ public final class CornerWheelModel {
         return anchorRectAbove(slot.x, slot.y, slot.scale, LABEL_WIDTH_DP * density, LABEL_HEIGHT_DP * density);
     }
 
-    public OrangeZone hitTestOrangeZone(float x, float y) {
+    public ScrollZone hitTestScrollZone(float x, float y) {
         float dx = x - pivotX;
         float dy = y - pivotY;
         float r = (float) Math.hypot(dx, dy);
-        if (r < ringInnerRadius * 0.85f || r > ringOuterRadius * 1.12f) return OrangeZone.NONE;
+        if (r < ringInnerRadius * 0.85f || r > ringOuterRadius * 1.12f) return ScrollZone.NONE;
 
         boolean inBottom = y >= screenHeight - edgeZonePx && y <= screenHeight + 12f * density;
         boolean inSide = corner == Corner.RIGHT
             ? (x >= screenWidth - edgeZonePx && x <= screenWidth + 12f * density)
             : (x >= -12f * density && x <= edgeZonePx);
         if (inBottom && !inSide) {
-            return corner == Corner.RIGHT ? OrangeZone.COUNTERCLOCKWISE : OrangeZone.CLOCKWISE;
+            return corner == Corner.RIGHT ? ScrollZone.COUNTERCLOCKWISE : ScrollZone.CLOCKWISE;
         }
         if (inSide && !inBottom) {
-            return corner == Corner.RIGHT ? OrangeZone.CLOCKWISE : OrangeZone.COUNTERCLOCKWISE;
+            return corner == Corner.RIGHT ? ScrollZone.CLOCKWISE : ScrollZone.COUNTERCLOCKWISE;
         }
-        return OrangeZone.NONE;
+        return ScrollZone.NONE;
     }
 
     private RectBounds anchorRectAbove(float iconX, float iconY, float scale, float width, float height) {
@@ -382,7 +416,7 @@ public final class CornerWheelModel {
     }
 
     private float slotAlpha(float angleDeg) {
-        float fadeMargin = ARC_INSET_DEG;
+        float fadeMargin = SLOT_STEP_DEG * 0.85f;
         if (angleDeg < arcStartDeg - fadeMargin || angleDeg > arcEndDeg + fadeMargin) return 0f;
         if (angleDeg < arcStartDeg) return clamp01((angleDeg - (arcStartDeg - fadeMargin)) / fadeMargin);
         if (angleDeg > arcEndDeg) return clamp01(((arcEndDeg + fadeMargin) - angleDeg) / fadeMargin);
@@ -409,10 +443,13 @@ public final class CornerWheelModel {
     public float pivotY() { return pivotY; }
     public float ringOuterRadius() { return ringOuterRadius; }
     public float ringInnerRadius() { return ringInnerRadius; }
+    public float outerTrackRadius() { return outerTrackRadius; }
+    public float innerTrackRadius() { return innerTrackRadius; }
     public float edgeZonePx() { return edgeZonePx; }
     public float iconSizePx() { return iconSizePx; }
     public float scrollSlot() { return scrollSlot; }
-    public OrangeZone activeZone() { return activeZone; }
+    public int speedTenths() { return speedTenths; }
+    public ScrollZone activeZone() { return activeZone; }
     public boolean isHoverPopupShown() { return hoverPopupShown; }
     public boolean isHoverPopupFocused() { return hoverPopupFocused; }
     public boolean hasPointer() { return hasPointer; }

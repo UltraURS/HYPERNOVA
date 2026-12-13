@@ -1,6 +1,6 @@
 # HYPERNOVA 开发交接
 
-交接基线：源码版本 **0.3.0-dev**，整理日期 **2026-11-30**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
+交接基线：源码版本 **0.3.1-dev**，整理日期 **2026-11-30**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
 
 ## 先读这些文件
 
@@ -93,7 +93,7 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 
 ## 版本与构建
 
-当前源码 `app/build.gradle` 标注：开发版 **0.3.0-dev / versionCode 39**，迁移包 **0.3.0-migration / versionCode 35**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
+当前源码 `app/build.gradle` 标注：开发版 **0.3.1-dev / versionCode 40**，迁移包 **0.3.1-migration / versionCode 36**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
 
 推荐使用 [BUILDING.md](BUILDING.md) 中的 `build.ps1`。它默认依次运行单元测试、Lint 和 assemble；若只需构建开发 APK，可直接运行 `:app:assembleDebug`。当前本机的 Gradle 8.9 位于项目外部工具目录，不能写死到共享工程；新环境可用 Wrapper 下载，或通过 `-GradleHome` 指定本机 Gradle 8.9。SDK、Gradle 缓存和调试密钥位于被忽略的 `.local/`。
 

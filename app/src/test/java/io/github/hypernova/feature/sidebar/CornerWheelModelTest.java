@@ -7,10 +7,10 @@ import static org.junit.Assert.assertTrue;
 
 import io.github.hypernova.feature.sidebar.CornerSwipeTrigger.Corner;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.AppEntry;
-import io.github.hypernova.feature.sidebar.CornerWheelModel.OrangeZone;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.RectBounds;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.ReleaseAction;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.ReleaseResult;
+import io.github.hypernova.feature.sidebar.CornerWheelModel.ScrollZone;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.TickResult;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.VisibleSlot;
 import java.util.ArrayList;
@@ -31,9 +31,13 @@ public final class CornerWheelModelTest {
     }
 
     @Test
-    public void firstPagePinsFavoritesWithClockwiseOverflowAndStaggeredTracks() {
+    public void firstPagePinsCompactFavoritesWithClockwiseOverflowAndTightTrackSpacing() {
         CornerWheelModel model = new CornerWheelModel();
-        model.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(15, 11), 0L);
+        model.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(20, 15), 0L);
+
+        // Compact band ratios check (outer radius tighter, inner radius 0.50 of outer).
+        assertEquals(0.50f, model.ringInnerRadius() / model.ringOuterRadius(), 0.01f);
+        assertTrue(model.outerTrackRadius() - model.innerTrackRadius() < 60f * DENSITY);
 
         List<VisibleSlot> slots = model.visibleSlots();
         assertEquals(CornerWheelModel.VISIBLE_SLOTS, slots.size());
@@ -43,45 +47,66 @@ public final class CornerWheelModelTest {
             assertTrue(slots.get(i).entry.favorited);
         }
 
-        // Scroll clockwise along right orange zone reveals remaining favorites immediately (pkg.9, pkg.10).
+        // Scroll clockwise along right edge zone reveals remaining favorites immediately (pkg.13, pkg.14).
         float midR = (model.ringInnerRadius() + model.ringOuterRadius()) * 0.5f;
-        assertEquals(OrangeZone.CLOCKWISE,
-            model.hitTestOrangeZone(PORTRAIT_W - 10f, PORTRAIT_H - midR));
+        assertEquals(ScrollZone.CLOCKWISE,
+            model.hitTestScrollZone(PORTRAIT_W - 10f, PORTRAIT_H - midR));
         model.updatePointer(PORTRAIT_W - 10f, PORTRAIT_H - midR, 100L);
-        for (long t = 150L; t <= 850L; t += 50L) model.tick(t);
+        for (long t = 150L; t <= 650L; t += 50L) model.tick(t);
 
         List<VisibleSlot> rotated = model.visibleSlots();
-        boolean sawFav9 = rotated.stream().anyMatch(s -> "pkg.9".equals(s.entry.packageName));
-        boolean sawFav10 = rotated.stream().anyMatch(s -> "pkg.10".equals(s.entry.packageName));
-        assertTrue(sawFav9 && sawFav10);
+        assertTrue(rotated.stream().anyMatch(s -> "pkg.13".equals(s.entry.packageName)));
+        assertTrue(rotated.stream().anyMatch(s -> "pkg.14".equals(s.entry.packageName)));
     }
 
     @Test
-    public void orangeZonesMirrorBetweenRightAndLeftCornersAndWrapClosedLoop() {
+    public void speedMultiplierScalesAngularVelocityAcrossPointOneToTwoX() {
+        assertEquals(1, CornerWheelModel.clampSpeedTenths(0));
+        assertEquals(20, CornerWheelModel.clampSpeedTenths(25));
+        assertEquals(0.64f, CornerWheelModel.effectiveSlotsPerSec(1), 0.001f);
+        assertEquals(6.4f, CornerWheelModel.effectiveSlotsPerSec(10), 0.001f);
+        assertEquals(12.8f, CornerWheelModel.effectiveSlotsPerSec(20), 0.001f);
+
+        CornerWheelModel slow = new CornerWheelModel();
+        slow.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(24, 2), 0L, 5);
+        CornerWheelModel fast = new CornerWheelModel();
+        fast.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(24, 2), 0L, 20);
+        float midR = (slow.ringInnerRadius() + slow.ringOuterRadius()) * 0.5f;
+        slow.updatePointer(PORTRAIT_W - 10f, PORTRAIT_H - midR, 0L);
+        fast.updatePointer(PORTRAIT_W - 10f, PORTRAIT_H - midR, 0L);
+        for (long t = 50L; t <= 250L; t += 50L) {
+            slow.tick(t);
+            fast.tick(t);
+        }
+        assertEquals(fast.scrollSlot(), slow.scrollSlot() * 4f, 0.01f);
+    }
+
+    @Test
+    public void edgeZonesMirrorBetweenRightAndLeftCornersAndWrapClosedLoop() {
         CornerWheelModel right = new CornerWheelModel();
-        right.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(15, 3), 0L);
+        right.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(20, 3), 0L);
         float midR = (right.ringInnerRadius() + right.ringOuterRadius()) * 0.5f;
-        assertEquals(OrangeZone.COUNTERCLOCKWISE,
-            right.hitTestOrangeZone(PORTRAIT_W - midR, PORTRAIT_H - 10f));
-        assertEquals(OrangeZone.CLOCKWISE,
-            right.hitTestOrangeZone(PORTRAIT_W - 10f, PORTRAIT_H - midR));
+        assertEquals(ScrollZone.COUNTERCLOCKWISE,
+            right.hitTestScrollZone(PORTRAIT_W - midR, PORTRAIT_H - 10f));
+        assertEquals(ScrollZone.CLOCKWISE,
+            right.hitTestScrollZone(PORTRAIT_W - 10f, PORTRAIT_H - midR));
 
         // Counterclockwise scroll wraps around 0 -> last app cleanly.
         right.updatePointer(PORTRAIT_W - midR, PORTRAIT_H - 10f, 100L);
-        for (long t = 150L; t <= 600L; t += 50L) right.tick(t);
+        for (long t = 150L; t <= 450L; t += 50L) right.tick(t);
         assertTrue(right.scrollSlot() < 0f);
-        assertTrue(right.visibleSlots().stream().anyMatch(s -> "pkg.14".equals(s.entry.packageName)));
+        assertTrue(right.visibleSlots().stream().anyMatch(s -> "pkg.19".equals(s.entry.packageName)));
 
         CornerWheelModel left = new CornerWheelModel();
-        left.open(Corner.LEFT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(15, 3), 0L);
-        assertEquals(OrangeZone.CLOCKWISE, left.hitTestOrangeZone(midR, PORTRAIT_H - 10f));
-        assertEquals(OrangeZone.COUNTERCLOCKWISE, left.hitTestOrangeZone(10f, PORTRAIT_H - midR));
+        left.open(Corner.LEFT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(20, 3), 0L);
+        assertEquals(ScrollZone.CLOCKWISE, left.hitTestScrollZone(midR, PORTRAIT_H - 10f));
+        assertEquals(ScrollZone.COUNTERCLOCKWISE, left.hitTestScrollZone(10f, PORTRAIT_H - midR));
     }
 
     @Test
     public void hoverOneSecondShowsSingleFavoriteOptionPillAndSelectsOnRelease() {
         CornerWheelModel model = new CornerWheelModel();
-        model.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(14, 1), 0L);
+        model.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(20, 1), 0L);
         VisibleSlot favSlot = model.visibleSlots().get(0);
         VisibleSlot normalSlot = model.visibleSlots().get(2);
 
@@ -113,7 +138,7 @@ public final class CornerWheelModelTest {
     @Test
     public void releasingInBlankAreaDismissesWithoutAction() {
         CornerWheelModel model = new CornerWheelModel();
-        model.open(Corner.LEFT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(12, 0), 0L);
+        model.open(Corner.LEFT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(18, 0), 0L);
         model.updatePointer(PORTRAIT_W - 20f, 100f, 50L);
         ReleaseResult res = model.resolveRelease();
         assertEquals(ReleaseAction.NONE, res.action);

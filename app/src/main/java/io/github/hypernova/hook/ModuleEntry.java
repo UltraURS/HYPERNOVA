@@ -20,6 +20,7 @@ import io.github.hypernova.feature.update.MiFitnessUpdateHook;
 import io.github.hypernova.feature.notification.NotificationControlsHook;
 import io.github.hypernova.feature.notification.NotificationClearAllHook;
 import io.github.hypernova.feature.sidebar.CornerWheelHook;
+import io.github.hypernova.feature.sidebar.CornerWheelModel;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.sidebar.SidebarGestureHook;
 import io.github.hypernova.feature.sidebar.SidebarPanelHook;
@@ -109,6 +110,8 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         boolean guardCapture = guardProvider && prefs.getBoolean(Feature.GUARDPROVIDER_BLOCK_CAPTURE.key, false);
                         boolean guardUpload = guardProvider && prefs.getBoolean(Feature.GUARDPROVIDER_BLOCK_UPLOAD.key, false);
                         int holdMillis = prefs.getInt(SidebarGesture.HOLD_KEY, SidebarGesture.DEFAULT_HOLD_MILLIS);
+                        int cornerSpeedTenths = CornerWheelModel.clampSpeedTenths(
+                            prefs.getInt(CornerWheelModel.SPEED_KEY, CornerWheelModel.DEFAULT_SPEED_TENTHS));
                         int powerThreshold = PowerSaveRule.clampThreshold(
                             prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
                         if (powerWorker ? !autoPower : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
@@ -149,7 +152,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         }
                         else if (home) new Handler(Looper.getMainLooper()).post(() -> {
                             if (sidebar) SidebarGestureHook.install(loader, holdMillis);
-                            if (cornerWheel) CornerWheelHook.install(context, loader);
+                            if (cornerWheel) CornerWheelHook.install(context, loader, cornerSpeedTenths);
                         });
                         else if (calendar) CalendarAdHook.install(loader);
                         else if (weather) WeatherAdHook.install(loader);
