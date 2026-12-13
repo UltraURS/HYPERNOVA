@@ -1,0 +1,167 @@
+package io.github.hypernova.feature.sidebar;
+
+/**
+ * Pure-Java recognizer for bottom-corner diagonal inward swipes (portrait only).
+ * Triggers immediately once displacement confirms the diagonal cone without pre-hold delay.
+ */
+public final class CornerSwipeTrigger {
+    public enum Corner { LEFT, RIGHT }
+
+    public enum State { IDLE, ARMING, ACTIVE, BYPASSED }
+
+    public enum Decision {
+        PASS_THROUGH,
+        BUFFER_ARMING,
+        ABANDON_REPLAY,
+        TRIGGER_WHEEL,
+        UPDATE_WHEEL,
+        RELEASE_WHEEL,
+        CANCEL_WHEEL
+    }
+
+    public static final float CORNER_WIDTH_RATIO = 0.14f;
+    public static final float MIN_CORNER_WIDTH_DP = 44f;
+    public static final float MIN_HOT_BAND_DP = 44f;
+    public static final float CONFIRM_DP = 14f;
+    public static final float MIN_ANGLE_DEG = 15f;
+    public static final float MAX_ANGLE_DEG = 75f;
+
+    private State state = State.IDLE;
+    private Corner corner;
+    private int activePointerId = -1;
+    private float startX;
+    private float startY;
+    private float density = 1f;
+
+    public static boolean isPortrait(int screenWidth, int screenHeight) {
+        return screenWidth > 0 && screenHeight > 0 && screenWidth < screenHeight;
+    }
+
+    public static Corner detectCorner(
+            float rawX, float rawY, int screenWidth, int screenHeight, float density, float hotHeightPx) {
+        if (!isPortrait(screenWidth, screenHeight) || density <= 0f) return null;
+        float cornerW = Math.max(MIN_CORNER_WIDTH_DP * density, screenWidth * CORNER_WIDTH_RATIO);
+        float hotH = Math.max(MIN_HOT_BAND_DP * density, hotHeightPx);
+        if (rawY < screenHeight - hotH || rawY > screenHeight) return null;
+        if (rawX >= 0f && rawX <= cornerW) return Corner.LEFT;
+        if (rawX >= screenWidth - cornerW && rawX <= screenWidth) return Corner.RIGHT;
+        return null;
+    }
+
+    public Decision onDown(
+            int pointerId,
+            float rawX,
+            float rawY,
+            int screenWidth,
+            int screenHeight,
+            float density,
+            float hotHeightPx,
+            boolean enabled,
+            boolean unlocked) {
+        reset();
+        if (!enabled || !unlocked) return Decision.PASS_THROUGH;
+        Corner detected = detectCorner(rawX, rawY, screenWidth, screenHeight, density, hotHeightPx);
+        if (detected == null) return Decision.PASS_THROUGH;
+        this.state = State.ARMING;
+        this.corner = detected;
+        this.activePointerId = pointerId;
+        this.startX = rawX;
+        this.startY = rawY;
+        this.density = density;
+        return Decision.BUFFER_ARMING;
+    }
+
+    public Decision onPointerDown() {
+        if (state == State.ARMING) {
+            state = State.BYPASSED;
+            return Decision.ABANDON_REPLAY;
+        }
+        if (state == State.ACTIVE) {
+            state = State.BYPASSED;
+            return Decision.CANCEL_WHEEL;
+        }
+        return Decision.PASS_THROUGH;
+    }
+
+    public Decision onMove(int pointerId, float rawX, float rawY) {
+        if (state == State.BYPASSED || state == State.IDLE) return Decision.PASS_THROUGH;
+        if (pointerId != activePointerId) {
+            return state == State.ARMING ? Decision.BUFFER_ARMING : Decision.UPDATE_WHEEL;
+        }
+        if (state == State.ACTIVE) return Decision.UPDATE_WHEEL;
+
+        float inwardX = corner == Corner.LEFT ? rawX - startX : startX - rawX;
+        float inwardY = startY - rawY;
+        float distSq = inwardX * inwardX + inwardY * inwardY;
+        float confirmPx = CONFIRM_DP * density;
+        if (distSq < confirmPx * confirmPx) return Decision.BUFFER_ARMING;
+
+        if (inwardX <= 0f || inwardY <= 0f) {
+            state = State.BYPASSED;
+            return Decision.ABANDON_REPLAY;
+        }
+        double angleDeg = Math.toDegrees(Math.atan2(inwardY, inwardX));
+        if (angleDeg >= MIN_ANGLE_DEG && angleDeg <= MAX_ANGLE_DEG) {
+            state = State.ACTIVE;
+            return Decision.TRIGGER_WHEEL;
+        }
+        state = State.BYPASSED;
+        return Decision.ABANDON_REPLAY;
+    }
+
+    public Decision onPointerUp(int liftedPointerId, int remainingPointerCount) {
+        if (state == State.ARMING && liftedPointerId == activePointerId) {
+            state = State.BYPASSED;
+            return Decision.ABANDON_REPLAY;
+        }
+        if (state == State.ACTIVE && (liftedPointerId == activePointerId || remainingPointerCount <= 1)) {
+            reset();
+            return Decision.RELEASE_WHEEL;
+        }
+        return state == State.ARMING ? Decision.BUFFER_ARMING : Decision.PASS_THROUGH;
+    }
+
+    public Decision onUp() {
+        if (state == State.ARMING) {
+            reset();
+            return Decision.ABANDON_REPLAY;
+        }
+        if (state == State.ACTIVE) {
+            reset();
+            return Decision.RELEASE_WHEEL;
+        }
+        reset();
+        return Decision.PASS_THROUGH;
+    }
+
+    public Decision onCancel() {
+        if (state == State.ARMING) {
+            reset();
+            return Decision.ABANDON_REPLAY;
+        }
+        if (state == State.ACTIVE) {
+            reset();
+            return Decision.CANCEL_WHEEL;
+        }
+        reset();
+        return Decision.PASS_THROUGH;
+    }
+
+    public void forceDismiss() {
+        reset();
+    }
+
+    public void reset() {
+        state = State.IDLE;
+        corner = null;
+        activePointerId = -1;
+        startX = 0f;
+        startY = 0f;
+        density = 1f;
+    }
+
+    public State state() { return state; }
+    public Corner corner() { return corner; }
+    public float startX() { return startX; }
+    public float startY() { return startY; }
+}

@@ -14,16 +14,25 @@ enum FeatureSubmenu {
     SIDEBAR_AND_FREEFORM(
         "sidebar_freeform",
         "侧边栏与小窗",
-        "返回手势呼出与阈值、隐藏触发条、外滑收回、小窗关闭按钮",
+        "返回手势呼出与阈值、隐藏触发条、外滑收回、底角斜划、小窗关闭按钮",
+        null,
         Feature.SIDEBAR_GESTURE,
         Feature.SIDEBAR_HIDE_TRIGGER,
         Feature.SIDEBAR_SWIPE_CLOSE,
         Feature.FREEFORM_CLOSE
     ),
+    CORNER_WHEEL_GROUP(
+        "corner_wheel_group",
+        "底角斜划",
+        "底角斜划开关，竖屏斜向内划呼出四分之一圆环小窗",
+        "sidebar_freeform",
+        Feature.CORNER_WHEEL
+    ),
     BLUETOOTH_RECONNECT(
         "bluetooth_reconnect_group",
         "蓝牙自动重连",
         "已配对设备自动连接设置、尝试次数与重连状态提示",
+        null,
         Feature.BLUETOOTH_RECONNECT,
         Feature.BLUETOOTH_PROMPTS
     ),
@@ -31,6 +40,7 @@ enum FeatureSubmenu {
         "auto_power_save_group",
         "自动省电",
         "自动省电设置开关与触发电量阈值（20%～80%）",
+        null,
         Feature.AUTO_POWER_SAVE
     );
 
@@ -52,28 +62,70 @@ enum FeatureSubmenu {
         {"Analytics", "com.miui.analytics"}
     };
 
-    final String id, title, summary;
+    final String id, title, summary, parentId;
     final List<Feature> features;
     final Set<String> packages;
 
-    FeatureSubmenu(String id, String title, String summary, Feature... items) {
+    FeatureSubmenu(String id, String title, String summary, String parentId, Feature... items) {
         this.id = id;
         this.title = title;
         this.summary = summary;
+        this.parentId = parentId;
         this.features = List.of(items);
         Set<String> union = new LinkedHashSet<>();
         for (Feature item : items) union.addAll(item.packages);
         this.packages = Collections.unmodifiableSet(union);
     }
 
+    FeatureSubmenu parent() {
+        return byId(parentId);
+    }
+
+    FeatureSubmenu root() {
+        FeatureSubmenu cursor = this;
+        while (cursor.parentId != null) {
+            FeatureSubmenu parent = cursor.parent();
+            if (parent == null) break;
+            cursor = parent;
+        }
+        return cursor;
+    }
+
+    List<FeatureSubmenu> children() {
+        List<FeatureSubmenu> out = new ArrayList<>();
+        for (FeatureSubmenu submenu : values()) {
+            if (id.equals(submenu.parentId)) out.add(submenu);
+        }
+        return out;
+    }
+
+    boolean containsFeatureKey(String featureKey) {
+        if (featureKey == null) return false;
+        for (Feature feature : features) if (feature.key.equals(featureKey)) return true;
+        for (FeatureSubmenu child : children()) if (child.containsFeatureKey(featureKey)) return true;
+        return false;
+    }
+
     boolean spansMultipleScopes() {
-        return packages.size() > 1;
+        FeatureSubmenu rootMenu = root();
+        if (rootMenu.packages.size() > 1) return true;
+        for (FeatureSubmenu child : rootMenu.children()) {
+            for (String pkg : child.packages) {
+                if (!rootMenu.packages.contains(pkg)) return true;
+            }
+        }
+        return false;
     }
 
     String scopeNote(Feature feature) {
         if (!spansMultipleScopes() || !features.contains(feature)) return null;
         List<String> names = packageNames(feature.packages);
         return names.isEmpty() ? null : "需勾选" + String.join("、", names) + "作用域";
+    }
+
+    String breadcrumbTitle() {
+        FeatureSubmenu p = parent();
+        return p != null ? p.title + " · " + title : title;
     }
 
     static List<String> packageNames(Collection<String> targets) {
@@ -94,6 +146,11 @@ enum FeatureSubmenu {
             if (submenu.features.contains(feature)) return submenu;
         }
         return null;
+    }
+
+    static FeatureSubmenu topLevelOf(Feature feature) {
+        FeatureSubmenu owner = of(feature);
+        return owner != null ? owner.root() : null;
     }
 
     static FeatureSubmenu byId(String id) {

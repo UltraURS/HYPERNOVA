@@ -19,6 +19,7 @@ import io.github.hypernova.feature.update.SettingsEntryHook;
 import io.github.hypernova.feature.update.MiFitnessUpdateHook;
 import io.github.hypernova.feature.notification.NotificationControlsHook;
 import io.github.hypernova.feature.notification.NotificationClearAllHook;
+import io.github.hypernova.feature.sidebar.CornerWheelHook;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.sidebar.SidebarGestureHook;
 import io.github.hypernova.feature.sidebar.SidebarPanelHook;
@@ -95,6 +96,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         boolean calendarAds = prefs.getBoolean(Feature.CALENDAR_ADS.key, false);
                         boolean weatherAds = prefs.getBoolean(Feature.WEATHER_ADS.key, false);
                         boolean swipeClose = prefs.getBoolean(Feature.SIDEBAR_SWIPE_CLOSE.key, false);
+                        boolean cornerWheel = prefs.getBoolean(Feature.CORNER_WHEEL.key, false);
                         boolean freeformClose = prefs.getBoolean(Feature.FREEFORM_CLOSE.key, false);
                         boolean bluetooth = prefs.getBoolean(Feature.BLUETOOTH_RECONNECT.key, false);
                         boolean bluetoothPrompts = prefs.getBoolean(Feature.BLUETOOTH_PROMPTS.key, false);
@@ -110,7 +112,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         int powerThreshold = PowerSaveRule.clampThreshold(
                             prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
                         if (powerWorker ? !autoPower : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
-                            : home ? !sidebar : calendar ? !calendarAds : weather ? !weatherAds
+                            : home ? !(sidebar || cornerWheel) : calendar ? !calendarAds : weather ? !weatherAds
                             : health ? !prefs.getBoolean(Feature.HEALTH_FORCE_UPDATE.key, false)
                             : stk ? !prefs.getBoolean(Feature.STK_WELCOME.key, false)
                             : privacyHost ? !(helperAppStats || helperSignalStats || regAppStats || analyticsUsage)
@@ -145,8 +147,10 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                             if (bluetoothReady) new Handler(Looper.getMainLooper()).post(
                                 () -> BluetoothSettingsHook.install(loader, context));
                         }
-                        else if (home) new Handler(Looper.getMainLooper()).post(
-                            () -> SidebarGestureHook.install(loader, holdMillis));
+                        else if (home) new Handler(Looper.getMainLooper()).post(() -> {
+                            if (sidebar) SidebarGestureHook.install(loader, holdMillis);
+                            if (cornerWheel) CornerWheelHook.install(context, loader);
+                        });
                         else if (calendar) CalendarAdHook.install(loader);
                         else if (weather) WeatherAdHook.install(loader);
                         else if (health) MiFitnessUpdateHook.install(loader);

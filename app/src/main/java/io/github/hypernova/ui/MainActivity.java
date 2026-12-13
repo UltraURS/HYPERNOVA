@@ -743,7 +743,7 @@ public final class MainActivity extends Activity {
             LinearLayout labels = column();
             labels.addView(text(feature.title, 17, ink, true));
             String subtitle = submenu != null
-                ? submenu.title + " · " + String.join(" · ", scopeNames)
+                ? submenu.breadcrumbTitle() + " · " + String.join(" · ", scopeNames)
                 : String.join(" · ", scopeNames);
             TextView categories = text(subtitle, 13, accent, false);
             categories.setPadding(0, dp(3), 0, dp(4));
@@ -783,12 +783,12 @@ public final class MainActivity extends Activity {
         String requestedFeature = getIntent().getStringExtra(FEATURE_ROW);
         Set<FeatureSubmenu> addedSubmenus = new LinkedHashSet<>();
         for (Feature feature : Feature.values()) if (feature.packages.contains(target[1])) {
-            FeatureSubmenu submenu = FeatureSubmenu.of(feature);
+            FeatureSubmenu submenu = FeatureSubmenu.topLevelOf(feature);
             if (submenu != null) {
                 if (!addedSubmenus.add(submenu)) continue;
                 if (added) divider(options);
                 LinearLayout row = submenuRow(options, submenu); added = true;
-                if (submenu.features.stream().anyMatch(item -> item.key.equals(requestedFeature))) {
+                if (submenu.containsFeatureKey(requestedFeature)) {
                     row.setBackground(ripple(getColor(R.color.accent_background)));
                     scrollToHighlightedRow(scroll, row);
                 }
@@ -825,6 +825,14 @@ public final class MainActivity extends Activity {
             }
             if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options, scopeNote); }
             else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
+        }
+        for (FeatureSubmenu child : submenu.children()) {
+            if (added) divider(options);
+            LinearLayout row = submenuRow(options, child); added = true;
+            if (child.containsFeatureKey(requestedFeature)) {
+                row.setBackground(ripple(getColor(R.color.accent_background)));
+                scrollToHighlightedRow(scroll, row);
+            }
         }
         if (added) content.addView(options);
         if (submenu == FeatureSubmenu.SIDEBAR_AND_FREEFORM) {

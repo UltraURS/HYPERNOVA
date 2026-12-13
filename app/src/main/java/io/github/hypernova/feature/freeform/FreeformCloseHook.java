@@ -9,9 +9,12 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.IBinder;
 import android.view.Display;
+import android.view.MotionEvent;
 import android.view.SurfaceControl;
 import android.view.SurfaceControlViewHost;
 import android.view.View;
@@ -125,7 +128,8 @@ public final class FreeformCloseHook {
     private static final class Api {
         final Class<?> top, base;
         final Constructor<?> windowManager;
-        final Method factory, setView, relayout, trustedWindow, container, trustedSurface, remove, nativeClose;
+        final Method factory, setView, relayout, setTouchRegion, windowToken, asBinder,
+            trustedWindow, container, trustedSurface, remove, nativeClose;
         Api(ClassLoader loader) {
             top = XposedHelpers.findClass(PREFIX + "MiuiTopDecoration", loader);
             base = XposedHelpers.findClass(PREFIX + "MiuiBaseWindowDecoration", loader);
@@ -142,6 +146,9 @@ public final class FreeformCloseHook {
                 "create", Context.class, Display.class, manager);
             setView = XposedHelpers.findMethodExact(SurfaceControlViewHost.class, "setView", View.class, WindowManager.LayoutParams.class);
             relayout = XposedHelpers.findMethodExact(SurfaceControlViewHost.class, "relayout", WindowManager.LayoutParams.class);
+            setTouchRegion = XposedHelpers.findMethodExactIfExists(manager, "setTouchRegion", IBinder.class, Region.class);
+            windowToken = XposedHelpers.findMethodExactIfExists(SurfaceControlViewHost.class, "getWindowToken");
+            asBinder = XposedHelpers.findMethodExactIfExists("android.os.IInterface", loader, "asBinder");
             trustedWindow = XposedHelpers.findMethodExact(WindowManager.LayoutParams.class, "setTrustedOverlay");
             container = XposedHelpers.findMethodExact(SurfaceControl.Builder.class, "setContainerLayer");
             trustedSurface = XposedHelpers.findMethodExact(SurfaceControl.Transaction.class, "setTrustedOverlay", SurfaceControl.class, boolean.class);
@@ -173,9 +180,11 @@ public final class FreeformCloseHook {
         final SurfaceControl parent;
         SurfaceControl surface;
         SurfaceControlViewHost host;
+        Object windowManager;
         CloseButton button;
         WindowManager.LayoutParams params;
         boolean resizing, requested, shown, placed;
+        int touchRegionSize = -1;
         float scale = 1;
         State(Api api, Object owner, SurfaceControl parent) { this.api = api; this.owner = new WeakReference<>(owner); this.parent = parent; }
 
@@ -200,22 +209,54 @@ public final class FreeformCloseHook {
                 SurfaceControl.Builder builder = ((Supplier<SurfaceControl.Builder>) XposedHelpers.getObjectField(decoration, "mSurfaceControlBuilderSupplier")).get();
                 builder.setName("HYPERNOVA freeform close").setParent(parent).setHidden(true); api.container.invoke(builder);
                 surface = builder.build();
-                Object manager = api.windowManager.newInstance(XposedHelpers.getObjectField(task, "configuration"), surface, null);
+                windowManager = api.windowManager.newInstance(XposedHelpers.getObjectField(task, "configuration"), surface, null);
                 Object window = XposedHelpers.getObjectField(decoration, "mDecoration");
                 host = (SurfaceControlViewHost) api.factory.invoke(XposedHelpers.getObjectField(decoration, "mSurfaceControlViewHostFactory"),
-                    context, XposedHelpers.getObjectField(window, "mDisplay"), manager);
+                    context, XposedHelpers.getObjectField(window, "mDisplay"), windowManager);
                 button = new CloseButton(context); button.setOnClickListener(view -> click());
                 params = new WindowManager.LayoutParams(placement.size(), placement.size(), 2,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
                 params.setTitle("HYPERNOVA freeform close"); api.trustedWindow.invoke(params); api.setView.invoke(host, button, params);
                 api.trustedSurface.invoke(transaction, surface, true);
+                touchRegionSize = -1;
             }
             if (params.width != placement.size() || params.height != placement.size()) {
                 params.width = params.height = placement.size(); api.relayout.invoke(host, params);
+                touchRegionSize = -1;
+            }
+            button.visualSize = placement.visualSize();
+            if (touchRegionSize != placement.size()) {
+                applyCircularTouchRegion(placement.size());
+                touchRegionSize = placement.size();
             }
             transaction.setPosition(surface, placement.x(), placement.y()).setCrop(surface, new Rect(0, 0, placement.size(), placement.size())).setLayer(surface, 20001);
             button.ink = ((Paint) XposedHelpers.getObjectField(root, "mPaint")).getColor() | 0xff000000; button.invalidate();
             visible(!resizing && eligible(decoration), transaction);
+        }
+        private void applyCircularTouchRegion(int size) {
+            if (api.setTouchRegion == null || api.windowToken == null || api.asBinder == null
+                    || host == null || windowManager == null) return;
+            try {
+                Object window = api.windowToken.invoke(host);
+                if (window == null) return;
+                IBinder binder = (IBinder) api.asBinder.invoke(window);
+                if (binder != null) api.setTouchRegion.invoke(windowManager, binder, circleRegion(size));
+            } catch (Throwable ignored) { }
+        }
+        private static Region circleRegion(int size) {
+            Region region = new Region();
+            float radius = size / 2f;
+            float r2 = radius * radius;
+            for (int y = 0; y < size; y++) {
+                float dy = (y + 0.5f) - radius;
+                float remain = r2 - dy * dy;
+                if (remain <= 0f) continue;
+                float dx = (float) Math.sqrt(remain);
+                int left = Math.max(0, (int) Math.floor(radius - dx));
+                int right = Math.min(size, (int) Math.ceil(radius + dx));
+                if (right > left) region.op(left, y, right, y + 1, Region.Op.UNION);
+            }
+            return region;
         }
         void visible(boolean visible, SurfaceControl.Transaction transaction) throws Exception {
             if (surface == null || !surface.isValid()) return;
@@ -260,6 +301,7 @@ public final class FreeformCloseHook {
     private static final class CloseButton extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         int ink = Color.DKGRAY;
+        int visualSize;
         CloseButton(Context context) {
             super(context); setContentDescription("关闭小窗"); setFocusable(true);
             GradientDrawable mask = new GradientDrawable(); mask.setShape(GradientDrawable.OVAL); mask.setColor(Color.WHITE);
@@ -267,10 +309,23 @@ public final class FreeformCloseHook {
             paint.setStrokeCap(Paint.Cap.ROUND); paint.setStyle(Paint.Style.STROKE);
         }
         @Override public CharSequence getAccessibilityClassName() { return "android.widget.Button"; }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            int size = getWidth();
+            float x = event.getX(), y = event.getY();
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (!FreeformClosePlacement.isInsideCircle(x, y, size)) return false;
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    && !FreeformClosePlacement.isInsideCircle(x, y, size)) {
+                setPressed(false);
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float center = getWidth() / 2f, stroke = getWidth() / FreeformClosePlacement.ICON_SIZE_DP;
-            float radius = (getWidth() - stroke) / 2f;
+            int iconSize = visualSize > 0 ? visualSize : getWidth();
+            float center = getWidth() / 2f, stroke = iconSize / FreeformClosePlacement.ICON_SIZE_DP;
+            float radius = (iconSize - stroke) / 2f;
             paint.setColor(ink); paint.setStrokeWidth(stroke);
             canvas.drawLine(center - radius, center - radius, center + radius, center + radius, paint);
             canvas.drawLine(center - radius, center + radius, center + radius, center - radius, paint);

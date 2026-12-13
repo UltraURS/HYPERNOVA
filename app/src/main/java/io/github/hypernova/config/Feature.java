@@ -15,6 +15,7 @@ public enum Feature {
     HEALTH_FORCE_UPDATE("health_hide_force_update", "屏蔽强制更新弹窗", "跳过小米运动健康中只有“下载并更新”按钮的 App 更新提示。仍可在应用内手动检查更新。", "com.mi.health"),
     STK_WELCOME("stk_hide_welcome", "屏蔽运营商欢迎弹窗", "过滤 USIM 卡应用在开机时显示的运营商欢迎提示，例如“尊敬的用户，感谢您使用中国移动”。", "com.android.stk"),
     SIDEBAR_SWIPE_CLOSE("sidebar_swipe_close", "侧边栏向外滑动收回", "在侧边栏应用列表上向所在屏幕边缘滑动，松手复用系统动画收回；左侧向左、右侧向右，保留纵向滚动与长按拖动。", "com.miui.securitycenter"),
+    CORNER_WHEEL("corner_freeform_wheel", "底角斜划", "仅竖屏有效。触碰屏幕左下角或右下角并斜向内划呼出四分之一圆环，松手打开小窗；移至底部或侧边橙色区可顺/逆时针闭环转动，悬停 1 秒可收藏（排在最前）或取消收藏。", "com.miui.home"),
     FREEFORM_CLOSE("freeform_close_button", "小窗右上角关闭按钮", "在普通小窗右上角显示 ×，点击沿用系统原生关闭：退出当前小窗并将任务转到后台。", "com.android.systemui"),
     BLUETOOTH_RECONNECT("bluetooth_reconnect", "蓝牙自动重连", "在系统蓝牙的已配对设备详情页增加自动连接和 1～5 次尝试设置，每台默认关闭。需同时勾选设置与系统界面作用域；手动断开后暂停，重新开蓝牙或重启恢复。", "com.android.settings", "com.android.systemui"),
     BLUETOOTH_PROMPTS("bluetooth_reconnect_prompts", "蓝牙重连提示", "尝试重连、成功或次数耗尽时显示短暂文字提示。需先开启蓝牙自动重连；仅关闭提示不会停止重连。", "com.android.systemui"),

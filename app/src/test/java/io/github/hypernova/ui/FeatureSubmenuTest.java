@@ -16,6 +16,19 @@ public class FeatureSubmenuTest {
         assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_HIDE_TRIGGER));
         assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_SWIPE_CLOSE));
         assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.FREEFORM_CLOSE));
+        assertEquals(java.util.List.of(FeatureSubmenu.CORNER_WHEEL_GROUP), submenu.children());
+    }
+
+    @Test public void cornerWheelNestedSubmenuMarksHomeScopeNote() {
+        FeatureSubmenu corner = FeatureSubmenu.CORNER_WHEEL_GROUP;
+        assertEquals("底角斜划", corner.title);
+        assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, corner.parent());
+        assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.topLevelOf(Feature.CORNER_WHEEL));
+        assertSame(corner, FeatureSubmenu.of(Feature.CORNER_WHEEL));
+        assertEquals("侧边栏与小窗 · 底角斜划", corner.breadcrumbTitle());
+        assertTrue(corner.spansMultipleScopes());
+        assertEquals("需勾选系统桌面作用域", corner.scopeNote(Feature.CORNER_WHEEL));
+        assertTrue(FeatureSubmenu.SIDEBAR_AND_FREEFORM.containsFeatureKey(Feature.CORNER_WHEEL.key));
     }
 
     @Test public void bluetoothReconnectSpansTwoScopesAndMarksAllContainedOptions() {
