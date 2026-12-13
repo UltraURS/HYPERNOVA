@@ -11,6 +11,16 @@ import java.util.Set;
 
 /** Groups multi-feature UI flows into shared submenu pages across target packages. */
 enum FeatureSubmenu {
+    NOTIFICATIONS_AND_CONTROL_CENTER(
+        "notifications_control_center",
+        "通知与控制中心",
+        "今日移动流量、通知锁定与置顶、一键清理、控制中心截屏菜单",
+        null,
+        Feature.TRAFFIC,
+        Feature.NOTIFICATION_CONTROLS,
+        Feature.NOTIFICATION_CLEAR_ALL,
+        Feature.SCREENSHOT_MENU
+    ),
     SIDEBAR_AND_FREEFORM(
         "sidebar_freeform",
         "侧边栏与小窗",
@@ -24,7 +34,7 @@ enum FeatureSubmenu {
     CORNER_WHEEL_GROUP(
         "corner_wheel_group",
         "底角斜划",
-        "底角斜划开关与轮盘转速（0.1x～2.0x），竖屏斜向内划呼出四分之一圆环小窗",
+        "管理收藏应用、底角斜划开关与轮盘转速（0.1x～2.0x）",
         "sidebar_freeform",
         Feature.CORNER_WHEEL
     ),

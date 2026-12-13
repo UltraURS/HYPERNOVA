@@ -24,9 +24,14 @@ public final class CornerWheelHook {
     private CornerWheelHook() { }
 
     public static void install(Context context, ClassLoader loader, int speedTenths) {
+        install(context, loader, speedTenths, null);
+    }
+
+    public static void install(
+            Context context, ClassLoader loader, int speedTenths, android.content.SharedPreferences remotePrefs) {
         if (installed || context == null || loader == null) return;
         Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        CornerAppCatalog catalog = new CornerAppCatalog(appContext);
+        CornerAppCatalog catalog = new CornerAppCatalog(appContext, remotePrefs);
         catalog.preloadAsync();
         CornerWheelOverlay overlay = new CornerWheelOverlay(appContext, catalog, speedTenths);
 

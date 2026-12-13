@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.android.updater" />
         <package android:name="com.android.settings" />
         <package android:name="com.android.systemui" />
@@ -26,6 +30,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.CornerFavoritesActivity" android:exported="false" android:enableOnBackInvokedCallback="true" />
         <provider android:name="io.github.libxposed.service.XposedProvider"
             android:permission="android.permission.MANAGE_USERS" android:directBootAware="true" />
         <meta-data android:name="xposedmodule" android:value="true" />

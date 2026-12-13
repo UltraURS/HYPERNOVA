@@ -48,12 +48,25 @@ public class FeatureSubmenuTest {
         assertNull(submenu.scopeNote(Feature.AUTO_POWER_SAVE));
     }
 
+    @Test public void notificationsAndControlCenterSpansTwoScopesAndMarksAllOptions() {
+        FeatureSubmenu submenu = FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER;
+        assertEquals("通知与控制中心", submenu.title);
+        assertEquals(Set.of("com.android.systemui", "com.miui.screenshot"), submenu.packages);
+        assertTrue(submenu.spansMultipleScopes());
+        assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.TRAFFIC));
+        assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.NOTIFICATION_CONTROLS));
+        assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.NOTIFICATION_CLEAR_ALL));
+        assertEquals("需勾选系统界面、截屏作用域", submenu.scopeNote(Feature.SCREENSHOT_MENU));
+    }
+
     @Test public void mapsFeaturesAndIdsConsistentlyWithoutStealingUnrelatedFeatures() {
+        assertSame(FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER, FeatureSubmenu.of(Feature.TRAFFIC));
+        assertSame(FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER, FeatureSubmenu.of(Feature.SCREENSHOT_MENU));
         assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.of(Feature.FREEFORM_CLOSE));
         assertSame(FeatureSubmenu.BLUETOOTH_RECONNECT, FeatureSubmenu.of(Feature.BLUETOOTH_PROMPTS));
         assertSame(FeatureSubmenu.AUTO_POWER_SAVE, FeatureSubmenu.of(Feature.AUTO_POWER_SAVE));
-        assertNull(FeatureSubmenu.of(Feature.TRAFFIC));
-        assertNull(FeatureSubmenu.of(Feature.SCREENSHOT_MENU));
+        assertNull(FeatureSubmenu.of(Feature.CALENDAR_ADS));
+        assertNull(FeatureSubmenu.of(Feature.OTA_ENTRY));
         for (FeatureSubmenu submenu : FeatureSubmenu.values()) {
             assertSame(submenu, FeatureSubmenu.byId(submenu.id));
         }

@@ -152,7 +152,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         }
                         else if (home) new Handler(Looper.getMainLooper()).post(() -> {
                             if (sidebar) SidebarGestureHook.install(loader, holdMillis);
-                            if (cornerWheel) CornerWheelHook.install(context, loader, cornerSpeedTenths);
+                            if (cornerWheel) CornerWheelHook.install(context, loader, cornerSpeedTenths, prefs);
                         });
                         else if (calendar) CalendarAdHook.install(loader);
                         else if (weather) WeatherAdHook.install(loader);

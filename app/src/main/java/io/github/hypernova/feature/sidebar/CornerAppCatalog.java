@@ -16,6 +16,8 @@ import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.provider.Settings;
+import io.github.hypernova.feature.sidebar.CornerFavoritesCodec.Snapshot;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.AppEntry;
 import io.github.hypernova.hook.HookLog;
 import java.lang.reflect.Method;
@@ -25,7 +27,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,15 +34,15 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
 
 /**
- * Loads launchable freeform apps rapidly in two phases (fast metadata first, async priority icons),
- * persists pinned favorites in host preferences, and launches apps into HyperOS freeform windows.
+ * Loads launchable freeform apps rapidly in two phases, syncs ordered favorites between
+ * com.miui.home and module RemotePreferences off the UI thread, and launches freeform windows.
  */
 public final class CornerAppCatalog {
     private static final String PREFS_NAME = "hypernova_corner_wheel";
     private static final String KEY_FAVORITES = "favorites_json";
+    private static final String KEY_FAVORITES_TS = "favorites_ts";
     private static final String SELF_PACKAGE = "io.github.hypernova";
     private static final int WINDOWING_MODE_FREEFORM = 5;
     private static final int MIUI_FLAG_FREEFORM = 4;
@@ -49,7 +50,8 @@ public final class CornerAppCatalog {
     private static final int PRIORITY_ICON_BATCH = 26;
 
     private final Context appContext;
-    private final SharedPreferences prefs;
+    private final SharedPreferences localPrefs;
+    private final SharedPreferences remotePrefs;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "hypernova-corner-wheel");
         t.setDaemon(true);
@@ -60,17 +62,37 @@ public final class CornerAppCatalog {
     private final Object lock = new Object();
 
     private final List<String> favoritePackages = new ArrayList<>();
+    private long favoritesTs;
     private final List<Runnable> pendingCallbacks = new ArrayList<>();
+    private volatile List<String> cachedSuggestions = new ArrayList<>();
     private volatile List<AppEntry> cachedEntries = new ArrayList<>();
     private volatile boolean loading;
     private volatile boolean loadedOnce;
     private volatile boolean receiverRegistered;
+    private final SharedPreferences.OnSharedPreferenceChangeListener remoteListener =
+        (sp, key) -> {
+            if (CornerFavoritesCodec.FAVORITES_KEY.equals(key)
+                    || CornerFavoritesCodec.FAVORITES_TS_KEY.equals(key)) {
+                executor.execute(this::syncFromRemoteIfNewer);
+            }
+        };
 
     public CornerAppCatalog(Context context) {
+        this(context, null);
+    }
+
+    public CornerAppCatalog(Context context, SharedPreferences remotePrefs) {
         this.appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        this.prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.localPrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.remotePrefs = remotePrefs;
         synchronized (lock) {
-            loadFavoritesLocked();
+            loadInitialFavoritesLocked();
+        }
+        if (this.remotePrefs != null) {
+            try {
+                this.remotePrefs.registerOnSharedPreferenceChangeListener(remoteListener);
+            } catch (Throwable ignored) {
+            }
         }
         registerPackageWatcher();
     }
@@ -90,6 +112,7 @@ public final class CornerAppCatalog {
 
         executor.execute(() -> {
             try {
+                syncFromRemoteIfNewer();
                 loadEntriesAndIcons();
             } catch (Throwable t) {
                 HookLog.error("cornerWheelCatalog", t);
@@ -103,11 +126,11 @@ public final class CornerAppCatalog {
     }
 
     public List<AppEntry> snapshotOrTriggerLoad(Runnable onReadyUi) {
+        syncFromRemoteFastCheck();
         List<AppEntry> current = cachedEntries;
         if (!loadedOnce || current.isEmpty()) {
             refreshAsync(onReadyUi);
             if (current.isEmpty()) {
-                // Synchronous ultra-fast fallback (<15ms metadata query) so slots are never empty.
                 current = queryMetadataOnlySafe();
                 if (!current.isEmpty()) {
                     cachedEntries = current;
@@ -155,20 +178,20 @@ public final class CornerAppCatalog {
         });
     }
 
+    /** Updates favorite ordering immediately in memory (<1ms) and persists I/O + IPC off the UI thread. */
     public boolean toggleFavorite(String packageName) {
         if (packageName == null || packageName.isEmpty()) return false;
         boolean nowFavorited;
+        final List<String> snapshotFavs;
+        final long snapshotTs;
         synchronized (lock) {
-            if (favoritePackages.contains(packageName)) {
-                favoritePackages.remove(packageName);
-                nowFavorited = false;
-            } else {
-                favoritePackages.add(packageName);
-                nowFavorited = true;
-            }
-            saveFavoritesLocked();
-            rebuildCachedOrderingLocked();
+            nowFavorited = CornerFavoritesCodec.toggleInList(favoritePackages, packageName);
+            favoritesTs = Math.max(favoritesTs + 1L, System.currentTimeMillis());
+            snapshotFavs = new ArrayList<>(favoritePackages);
+            snapshotTs = favoritesTs;
+            rebuildCachedOrderingFastLocked();
         }
+        executor.execute(() -> persistFavoritesBackground(snapshotTs, snapshotFavs));
         return nowFavorited;
     }
 
@@ -189,6 +212,94 @@ public final class CornerAppCatalog {
             }
         } catch (Throwable t) {
             HookLog.error("cornerWheelLaunch", t);
+        }
+    }
+
+    private void loadInitialFavoritesLocked() {
+        long localTs = localPrefs.getLong(KEY_FAVORITES_TS, 0L);
+        List<String> localList = CornerFavoritesCodec.decodeJsonArray(localPrefs.getString(KEY_FAVORITES, "[]"));
+        Snapshot chosen = new Snapshot(localTs, localList);
+        if (remotePrefs != null) {
+            try {
+                long remoteTs = remotePrefs.getLong(CornerFavoritesCodec.FAVORITES_TS_KEY, 0L);
+                List<String> remoteList = CornerFavoritesCodec.decodeJsonArray(
+                    remotePrefs.getString(CornerFavoritesCodec.FAVORITES_KEY, ""));
+                chosen = CornerFavoritesCodec.chooseLatest(chosen.timestamp, chosen.packages, remoteTs, remoteList);
+            } catch (Throwable ignored) {
+            }
+        }
+        favoritePackages.clear();
+        favoritePackages.addAll(chosen.packages);
+        favoritesTs = chosen.timestamp;
+    }
+
+    private void syncFromRemoteFastCheck() {
+        if (remotePrefs == null) return;
+        try {
+            long remoteTs = remotePrefs.getLong(CornerFavoritesCodec.FAVORITES_TS_KEY, 0L);
+            if (remoteTs <= favoritesTs) return;
+            List<String> remoteList = CornerFavoritesCodec.decodeJsonArray(
+                remotePrefs.getString(CornerFavoritesCodec.FAVORITES_KEY, ""));
+            synchronized (lock) {
+                if (remoteTs > favoritesTs) {
+                    favoritePackages.clear();
+                    favoritePackages.addAll(remoteList);
+                    favoritesTs = remoteTs;
+                    rebuildCachedOrderingFastLocked();
+                }
+            }
+            List<String> copy = new ArrayList<>(remoteList);
+            executor.execute(() -> persistLocalAndSecure(remoteTs, copy));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void syncFromRemoteIfNewer() {
+        if (remotePrefs == null) return;
+        try {
+            long remoteTs = remotePrefs.getLong(CornerFavoritesCodec.FAVORITES_TS_KEY, 0L);
+            if (remoteTs <= favoritesTs) return;
+            List<String> remoteList = CornerFavoritesCodec.decodeJsonArray(
+                remotePrefs.getString(CornerFavoritesCodec.FAVORITES_KEY, ""));
+            boolean updated = false;
+            synchronized (lock) {
+                if (remoteTs > favoritesTs) {
+                    favoritePackages.clear();
+                    favoritePackages.addAll(remoteList);
+                    favoritesTs = remoteTs;
+                    rebuildCachedOrderingFastLocked();
+                    updated = true;
+                }
+            }
+            if (updated) {
+                persistLocalAndSecure(remoteTs, remoteList);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void persistFavoritesBackground(long ts, List<String> favs) {
+        persistLocalAndSecure(ts, favs);
+    }
+
+    private void persistLocalAndSecure(long ts, List<String> favs) {
+        try {
+            String json = CornerFavoritesCodec.encodeJsonArray(favs);
+            localPrefs.edit()
+                .putString(KEY_FAVORITES, json)
+                .putLong(KEY_FAVORITES_TS, ts)
+                .apply();
+        } catch (Throwable ignored) {
+        }
+        try {
+            String payload = CornerFavoritesCodec.encodeTimestampedPayload(ts, favs);
+            if (!payload.isEmpty()) {
+                Settings.Secure.putString(
+                    appContext.getContentResolver(),
+                    CornerFavoritesCodec.SECURE_FAVORITES_SETTING,
+                    payload);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -229,6 +340,7 @@ public final class CornerAppCatalog {
                 }
             }
             List<String> suggestions = queryFreeformSuggestions();
+            cachedSuggestions = suggestions;
             synchronized (lock) {
                 return orderEntriesLocked(rawByPackage, suggestions);
             }
@@ -264,11 +376,11 @@ public final class CornerAppCatalog {
         }
 
         List<String> suggestions = queryFreeformSuggestions();
+        cachedSuggestions = suggestions;
         List<AppEntry> ordered;
         synchronized (lock) {
             ordered = orderEntriesLocked(rawByPackage, suggestions);
         }
-        // Publish metadata right away before slow bitmap decoding.
         cachedEntries = ordered;
         loadedOnce = true;
         notifyUiCallbacksKeepRegistered();
@@ -345,14 +457,15 @@ public final class CornerAppCatalog {
         }
     }
 
-    private void rebuildCachedOrderingLocked() {
+    /** Rebuilds cachedEntries purely in memory using cachedSuggestions without any Binder IPC. */
+    private void rebuildCachedOrderingFastLocked() {
         List<AppEntry> previous = cachedEntries;
         if (previous.isEmpty()) return;
         Map<String, RawApp> rawByPackage = new HashMap<>(previous.size());
         for (AppEntry entry : previous) {
             rawByPackage.put(entry.packageName, new RawApp(entry.packageName, entry.activityName, entry.label));
         }
-        cachedEntries = orderEntriesLocked(rawByPackage, queryFreeformSuggestions());
+        cachedEntries = orderEntriesLocked(rawByPackage, cachedSuggestions);
     }
 
     private List<AppEntry> orderEntriesLocked(Map<String, RawApp> rawByPackage, List<String> suggestions) {
@@ -365,10 +478,12 @@ public final class CornerAppCatalog {
                 ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, true));
             }
         }
-        for (String suggestedPkg : suggestions) {
-            RawApp raw = rawByPackage.get(suggestedPkg);
-            if (raw != null && seen.add(suggestedPkg)) {
-                ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, false));
+        if (suggestions != null) {
+            for (String suggestedPkg : suggestions) {
+                RawApp raw = rawByPackage.get(suggestedPkg);
+                if (raw != null && seen.add(suggestedPkg)) {
+                    ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, false));
+                }
             }
         }
 
@@ -382,26 +497,6 @@ public final class CornerAppCatalog {
             ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, false));
         }
         return ordered;
-    }
-
-    private void loadFavoritesLocked() {
-        favoritePackages.clear();
-        String raw = prefs.getString(KEY_FAVORITES, "[]");
-        try {
-            JSONArray array = new JSONArray(raw);
-            Set<String> dedup = new LinkedHashSet<>();
-            for (int i = 0; i < array.length(); i++) {
-                String pkg = array.optString(i, "");
-                if (!pkg.isEmpty() && dedup.add(pkg)) favoritePackages.add(pkg);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void saveFavoritesLocked() {
-        JSONArray array = new JSONArray();
-        for (String pkg : favoritePackages) array.put(pkg);
-        prefs.edit().putString(KEY_FAVORITES, array.toString()).apply();
     }
 
     private Set<String> queryFreeformBlacklist() {

@@ -785,16 +785,16 @@ public final class MainActivity extends Activity {
         Set<FeatureSubmenu> addedSubmenus = new LinkedHashSet<>();
         for (Feature feature : Feature.values()) if (feature.packages.contains(target[1])) {
             FeatureSubmenu submenu = FeatureSubmenu.topLevelOf(feature);
-            if (submenu != null) {
-                if (!addedSubmenus.add(submenu)) continue;
-                if (added) divider(options);
-                LinearLayout row = submenuRow(options, submenu); added = true;
-                if (submenu.containsFeatureKey(requestedFeature)) {
-                    row.setBackground(ripple(getColor(R.color.accent_background)));
-                    scrollToHighlightedRow(scroll, row);
-                }
-                continue;
+            if (submenu == null || !addedSubmenus.add(submenu)) continue;
+            if (added) divider(options);
+            LinearLayout row = submenuRow(options, submenu); added = true;
+            if (submenu.containsFeatureKey(requestedFeature)) {
+                row.setBackground(ripple(getColor(R.color.accent_background)));
+                scrollToHighlightedRow(scroll, row);
             }
+        }
+        for (Feature feature : Feature.values()) if (feature.packages.contains(target[1])) {
+            if (FeatureSubmenu.topLevelOf(feature) != null) continue;
             if (added) divider(options);
             LinearLayout row = featureRow(options, feature, null); added = true;
             if (feature.key.equals(requestedFeature)) {
@@ -816,6 +816,19 @@ public final class MainActivity extends Activity {
         notice.setPadding(dp(12), dp(4), dp(12), dp(12)); content.addView(notice);
         LinearLayout options = card(); boolean added = false;
         String requestedFeature = getIntent().getStringExtra(FEATURE_ROW);
+        if (submenu == FeatureSubmenu.CORNER_WHEEL_GROUP) {
+            navigationRow(options, "管理收藏应用", "手动添加或取消收藏，支持搜索与长按拖动调整轮盘顺序",
+                () -> startActivity(new Intent(this, CornerFavoritesActivity.class)));
+            added = true;
+        }
+        for (FeatureSubmenu child : submenu.children()) {
+            if (added) divider(options);
+            LinearLayout row = submenuRow(options, child); added = true;
+            if (child.containsFeatureKey(requestedFeature)) {
+                row.setBackground(ripple(getColor(R.color.accent_background)));
+                scrollToHighlightedRow(scroll, row);
+            }
+        }
         for (Feature feature : submenu.features) {
             if (added) divider(options);
             String scopeNote = submenu.scopeNote(feature);
@@ -828,14 +841,6 @@ public final class MainActivity extends Activity {
             else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
             else if (feature == Feature.CORNER_WHEEL) { divider(options); cornerWheelSpeedRow(options, scopeNote); }
         }
-        for (FeatureSubmenu child : submenu.children()) {
-            if (added) divider(options);
-            LinearLayout row = submenuRow(options, child); added = true;
-            if (child.containsFeatureKey(requestedFeature)) {
-                row.setBackground(ripple(getColor(R.color.accent_background)));
-                scrollToHighlightedRow(scroll, row);
-            }
-        }
         if (added) content.addView(options);
         if (submenu == FeatureSubmenu.SIDEBAR_AND_FREEFORM) {
             TextView tip = text("请先在系统设置开启侧边栏，并允许当前应用显示；各入口进入的开关与阈值共用同一份配置。", 13, muted, false);
@@ -844,17 +849,22 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout submenuRow(LinearLayout parent, FeatureSubmenu submenu) {
+        return navigationRow(parent, submenu.title, submenu.summary,
+            () -> startActivity(new Intent(this, MainActivity.class).putExtra(SUBMENU_PAGE, submenu.id)));
+    }
+
+    private LinearLayout navigationRow(LinearLayout parent, String title, String summaryText, Runnable onClick) {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(dp(20), dp(14), dp(16), dp(14)); row.setMinimumHeight(dp(72));
         row.setBackground(ripple(surface));
         LinearLayout labels = column();
-        labels.addView(text(submenu.title, 17, ink, true));
-        TextView summary = text(submenu.summary, 13, muted, false);
+        labels.addView(text(title, 17, ink, true));
+        TextView summary = text(summaryText, 13, muted, false);
         summary.setPadding(0, dp(3), 0, 0); labels.addView(summary);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1); params.setMarginEnd(dp(10));
         row.addView(labels, params);
         row.addView(icon(R.drawable.ic_chevron, muted), new LinearLayout.LayoutParams(dp(16), dp(24)));
-        row.setOnClickListener(view -> startActivity(new Intent(this, MainActivity.class).putExtra(SUBMENU_PAGE, submenu.id)));
+        row.setOnClickListener(view -> onClick.run());
         parent.addView(row);
         return row;
     }
