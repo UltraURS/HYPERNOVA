@@ -21,6 +21,7 @@
     <color name="status_active_foreground">#228C43</color>
     <color name="status_warning_background">#FFF0D5</color>
     <color name="status_warning_foreground">#936019</color>
+    <color name="scope_warning_text">#9E6300</color>
     <color name="status_inactive_background">#EAECEF</color>
     <color name="status_inactive_foreground">#686E78</color>
     <bool name="light_system_bars">true</bool>

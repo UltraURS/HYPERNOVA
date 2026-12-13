@@ -61,36 +61,32 @@ import io.github.hypernova.compat.DeviceProfile;
 import io.github.hypernova.config.Feature;
 import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
+import io.github.hypernova.feature.power.PowerSaveRule;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.update.OtaClientStatus;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 
 /** Native views with Miuix-style surfaces and package-based preference pages. */
 public final class MainActivity extends Activity {
     private static final String PACKAGE_PAGE = "package_page";
+    private static final String SUBMENU_PAGE = "submenu_page";
     private static final String FEATURE_ROW = "feature_row";
     private static final String REPOSITORY_URL = "https://github.com/UltraURS/HYPERNOVA";
     private static final TimeInterpolator PAGE_EASE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
     private static final long TAB_TRANSITION_MS = 250L;
     private static final List<String> NAV_PAGES = List.of("home", "settings", "about");
-    private static final String[][] PACKAGES = {
-        {"设置", "com.android.settings"}, {"系统界面", "com.android.systemui"},
-        {"系统更新", "com.android.updater"}, {"系统桌面", "com.miui.home"},
-        {"手机管家", "com.miui.securitycenter"}, {"系统安全组件", "com.miui.guardprovider"}, {"日历", "com.android.calendar"},
-        {"天气", "com.miui.weather2"}, {"超级小爱", "com.miui.voiceassist"}, {"截屏", "com.miui.screenshot"},
-        {"小米运动健康", "com.mi.health"}, {"USIM 卡应用", "com.android.stk"}, {"SystemHelper", "com.mobiletools.systemhelper"},
-        {"RegService", "com.miui.dmregservice"}, {"Analytics", "com.miui.analytics"}
-    };
     private SharedPreferences preferences;
     private HypernovaApp app;
     private final Runnable connectionChanged = this::refreshConfiguration;
@@ -126,10 +122,13 @@ public final class MainActivity extends Activity {
             searchQuery = state.getString("search_query", "");
             searchMode = FeatureSearchMode.values()[state.getInt("search_mode", 0)];
         }
+        String requestedSubmenu = getIntent().getStringExtra(SUBMENU_PAGE);
+        FeatureSubmenu requestedMenu = FeatureSubmenu.byId(requestedSubmenu);
         String requestedPackage = getIntent().getStringExtra(PACKAGE_PAGE);
-        detail = category(requestedPackage) != null;
-        if (detail) page = requestedPackage;
-        else if (category(page) != null) page = "settings";
+        detail = requestedMenu != null || category(requestedPackage) != null;
+        if (requestedMenu != null) page = requestedMenu.id;
+        else if (detail) page = requestedPackage;
+        else if (category(page) != null || FeatureSubmenu.byId(page) != null) page = "settings";
         ink = getColor(R.color.text_primary); muted = getColor(R.color.text_secondary);
         accent = getColor(R.color.accent); surface = getColor(R.color.card_background);
         getWindow().setDecorFitsSystemWindows(false);
@@ -236,15 +235,15 @@ public final class MainActivity extends Activity {
         Toast.makeText(this, result, Toast.LENGTH_LONG).show();
     }
     private String[] category(String key) {
-        for (String[] item : PACKAGES) if (item[1].equals(key)) return item;
-        return null;
+        return FeatureSubmenu.category(key);
     }
     private void showPage(String selected) {
         cancelPageTransition();
         pageHost.resetDrag();
         String previousPage = page;
         LinearLayout previousBody = body;
-        String next = NAV_PAGES.contains(selected) || category(selected) != null ? selected : "home";
+        String next = NAV_PAGES.contains(selected) || category(selected) != null || FeatureSubmenu.byId(selected) != null
+            ? selected : "home";
         if ("settings".equals(previousPage) && !previousPage.equals(next) && previousBody != null) dismissSearchKeyboard();
         notice = otaStatus = null;
         if (detail) {
@@ -375,13 +374,17 @@ public final class MainActivity extends Activity {
         LinearLayout view = themed ? new ThemePage(this) : column();
         if (!themed) view.setBackgroundColor(getColor(R.color.page_background));
         view.setPadding(0, topInset, 0, 0);
-        String[] target = category(name);
-        if (target != null || "settings".equals(name)) toolbar(view, target != null ? target[0] : "设置", target != null);
+        FeatureSubmenu submenu = FeatureSubmenu.byId(name);
+        String[] target = submenu == null ? category(name) : null;
+        if (submenu != null || target != null || "settings".equals(name)) {
+            toolbar(view, submenu != null ? submenu.title : target != null ? target[0] : "设置", submenu != null || target != null);
+        }
         ScrollView scroll = new ScrollView(this); scroll.setFillViewport(true); scroll.setClipToPadding(false);
         LinearLayout content = column(); content.setPadding(dp(16), dp(16), dp(16), dp(28));
         scroll.addView(content); view.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         View control = null;
-        if (target != null) packagePage(content, scroll, target);
+        if (submenu != null) submenuPage(content, scroll, submenu);
+        else if (target != null) packagePage(content, scroll, target);
         else if ("settings".equals(name)) control = settings(content);
         else if ("about".equals(name)) about(content);
         else control = home(content);
@@ -585,7 +588,7 @@ public final class MainActivity extends Activity {
         content.addView(info);
 
         LinearLayout scope = card();
-        switchRow(scope, "勾选开关同步到作用域", null, ScopeTargets.SYNC_KEY,
+        switchRow(scope, "勾选开关同步到作用域", null, null, ScopeTargets.SYNC_KEY,
             editable() && app.preferences() != null, enabledSync -> {
                 if (enabledSync) app.requestScopes(ScopeTargets.enabledPackages(
                     feature -> preferences.getBoolean(feature.key, false)));
@@ -624,9 +627,9 @@ public final class MainActivity extends Activity {
         categories.addView(status);
         section(categories, "应用");
         LinearLayout apps = card();
-        for (int i = 0; i < PACKAGES.length; i++) {
+        for (int i = 0; i < FeatureSubmenu.PACKAGES.length; i++) {
             if (i > 0) divider(apps);
-            String[] target = PACKAGES[i];
+            String[] target = FeatureSubmenu.PACKAGES[i];
             LinearLayout row = packageIdentity(target, true);
             row.setBackground(ripple(surface));
             row.setOnClickListener(view -> startActivity(new Intent(this, MainActivity.class).putExtra(PACKAGE_PAGE, target[1])));
@@ -723,11 +726,13 @@ public final class MainActivity extends Activity {
         results.removeAllViews();
         for (Feature feature : Feature.values()) {
             if (!searchMode.matches(feature, searchQuery)) continue;
-            StringJoiner apps = new StringJoiner(" · ");
+            List<String> scopeNames = FeatureSubmenu.packageNames(feature.packages);
+            if (scopeNames.isEmpty()) continue;
+            FeatureSubmenu submenu = FeatureSubmenu.of(feature);
             String firstPackage = null;
-            for (String[] target : PACKAGES) if (feature.packages.contains(target[1])) {
-                apps.add(target[0]);
-                if (firstPackage == null) firstPackage = target[1];
+            for (String[] target : FeatureSubmenu.PACKAGES) if (feature.packages.contains(target[1])) {
+                firstPackage = target[1];
+                break;
             }
             if (firstPackage == null) continue;
             if (results.getChildCount() > 0) divider(results);
@@ -737,7 +742,10 @@ public final class MainActivity extends Activity {
             row.setBackground(ripple(surface));
             LinearLayout labels = column();
             labels.addView(text(feature.title, 17, ink, true));
-            TextView categories = text(apps.toString(), 13, accent, false);
+            String subtitle = submenu != null
+                ? submenu.title + " · " + String.join(" · ", scopeNames)
+                : String.join(" · ", scopeNames);
+            TextView categories = text(subtitle, 13, accent, false);
             categories.setPadding(0, dp(3), 0, dp(4));
             labels.addView(categories);
             labels.addView(text(feature.description, 13, muted, false));
@@ -748,8 +756,10 @@ public final class MainActivity extends Activity {
             String packageName = firstPackage;
             row.setOnClickListener(view -> {
                 dismissSearchKeyboard();
-                startActivity(new Intent(this, MainActivity.class).putExtra(PACKAGE_PAGE, packageName)
-                    .putExtra(FEATURE_ROW, feature.key));
+                Intent intent = new Intent(this, MainActivity.class).putExtra(FEATURE_ROW, feature.key);
+                if (submenu != null) intent.putExtra(SUBMENU_PAGE, submenu.id);
+                else intent.putExtra(PACKAGE_PAGE, packageName);
+                startActivity(intent);
             });
             results.addView(row);
         }
@@ -771,23 +781,25 @@ public final class MainActivity extends Activity {
         notice.setPadding(dp(12), dp(16), dp(12), dp(12)); content.addView(notice);
         LinearLayout options = card(); boolean added = false;
         String requestedFeature = getIntent().getStringExtra(FEATURE_ROW);
+        Set<FeatureSubmenu> addedSubmenus = new LinkedHashSet<>();
         for (Feature feature : Feature.values()) if (feature.packages.contains(target[1])) {
+            FeatureSubmenu submenu = FeatureSubmenu.of(feature);
+            if (submenu != null) {
+                if (!addedSubmenus.add(submenu)) continue;
+                if (added) divider(options);
+                LinearLayout row = submenuRow(options, submenu); added = true;
+                if (submenu.features.stream().anyMatch(item -> item.key.equals(requestedFeature))) {
+                    row.setBackground(ripple(getColor(R.color.accent_background)));
+                    scrollToHighlightedRow(scroll, row);
+                }
+                continue;
+            }
             if (added) divider(options);
-            LinearLayout row = featureRow(options, feature); added = true;
+            LinearLayout row = featureRow(options, feature, null); added = true;
             if (feature.key.equals(requestedFeature)) {
                 row.setBackground(ripple(getColor(R.color.accent_background)));
-                scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                    @Override public void onLayoutChange(View view, int l, int t, int r, int b,
-                                                         int oldL, int oldT, int oldR, int oldB) {
-                        scroll.removeOnLayoutChangeListener(this);
-                        Rect bounds = new Rect();
-                        row.getDrawingRect(bounds);
-                        scroll.offsetDescendantRectToMyCoords(row, bounds);
-                        scroll.scrollTo(0, bounds.top - dp(8));
-                    }
-                });
+                scrollToHighlightedRow(scroll, row);
             }
-            if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options); }
         }
         if (added) content.addView(options);
         if ("com.android.updater".equals(target[1])) {
@@ -796,10 +808,58 @@ public final class MainActivity extends Activity {
             otaStatus = text(OtaClientStatus.describe(this), 14, muted, false);
             otaStatus.setPadding(0, dp(8), 0, 0); ota.addView(otaStatus); content.addView(ota);
         }
-        if (Feature.SIDEBAR_GESTURE.packages.contains(target[1])) {
-            TextView scope = text("本功能同时需要系统桌面和手机管家作用域。请先在系统设置开启侧边栏，并允许当前应用显示；两处的开关与阈值共用同一份配置。", 13, muted, false);
-            scope.setPadding(dp(12), dp(16), dp(12), 0); content.addView(scope);
+    }
+
+    private void submenuPage(LinearLayout content, ScrollView scroll, FeatureSubmenu submenu) {
+        notice = text(editable() ? "更改后重启手机生效。" : "请确认 LSPosed 已激活模块、共享配置可用且设备构建匹配。", 13, muted, false);
+        notice.setPadding(dp(12), dp(4), dp(12), dp(12)); content.addView(notice);
+        LinearLayout options = card(); boolean added = false;
+        String requestedFeature = getIntent().getStringExtra(FEATURE_ROW);
+        for (Feature feature : submenu.features) {
+            if (added) divider(options);
+            String scopeNote = submenu.scopeNote(feature);
+            LinearLayout row = featureRow(options, feature, scopeNote); added = true;
+            if (feature.key.equals(requestedFeature)) {
+                row.setBackground(ripple(getColor(R.color.accent_background)));
+                scrollToHighlightedRow(scroll, row);
+            }
+            if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options, scopeNote); }
+            else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
         }
+        if (added) content.addView(options);
+        if (submenu == FeatureSubmenu.SIDEBAR_AND_FREEFORM) {
+            TextView tip = text("请先在系统设置开启侧边栏，并允许当前应用显示；各入口进入的开关与阈值共用同一份配置。", 13, muted, false);
+            tip.setPadding(dp(12), dp(16), dp(12), 0); content.addView(tip);
+        }
+    }
+
+    private LinearLayout submenuRow(LinearLayout parent, FeatureSubmenu submenu) {
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(20), dp(14), dp(16), dp(14)); row.setMinimumHeight(dp(72));
+        row.setBackground(ripple(surface));
+        LinearLayout labels = column();
+        labels.addView(text(submenu.title, 17, ink, true));
+        TextView summary = text(submenu.summary, 13, muted, false);
+        summary.setPadding(0, dp(3), 0, 0); labels.addView(summary);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1); params.setMarginEnd(dp(10));
+        row.addView(labels, params);
+        row.addView(icon(R.drawable.ic_chevron, muted), new LinearLayout.LayoutParams(dp(16), dp(24)));
+        row.setOnClickListener(view -> startActivity(new Intent(this, MainActivity.class).putExtra(SUBMENU_PAGE, submenu.id)));
+        parent.addView(row);
+        return row;
+    }
+
+    private void scrollToHighlightedRow(ScrollView scroll, View row) {
+        scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View view, int l, int t, int r, int b,
+                                                 int oldL, int oldT, int oldR, int oldB) {
+                scroll.removeOnLayoutChangeListener(this);
+                Rect bounds = new Rect();
+                row.getDrawingRect(bounds);
+                scroll.offsetDescendantRectToMyCoords(row, bounds);
+                scroll.scrollTo(0, bounds.top - dp(8));
+            }
+        });
     }
     private void about(LinearLayout content) {
         LinearLayout identity = column();
@@ -843,7 +903,7 @@ public final class MainActivity extends Activity {
         iconsPreloaded = true;
         PackageManager pm = getPackageManager();
         iconExecutor.execute(() -> {
-            for (String[] target : PACKAGES) {
+            for (String[] target : FeatureSubmenu.PACKAGES) {
                 if (destroyed) return;
                 loadPackageIcon(pm, target[1]);
             }
@@ -912,13 +972,13 @@ public final class MainActivity extends Activity {
         if (arrow) row.addView(icon(R.drawable.ic_chevron, muted), new LinearLayout.LayoutParams(dp(16), dp(24)));
         return row;
     }
-    private LinearLayout featureRow(LinearLayout parent, Feature feature) {
-        return switchRow(parent, feature.title, feature.description, feature.key, editable(), enabled -> {
+    private LinearLayout featureRow(LinearLayout parent, Feature feature, String scopeNote) {
+        return switchRow(parent, feature.title, feature.description, scopeNote, feature.key, editable(), enabled -> {
             if (enabled) app.requestScopes(feature.packages);
         });
     }
     @SuppressWarnings("UseSwitchCompatOrMaterialCode")
-    private LinearLayout switchRow(LinearLayout parent, String label, String description, String key,
+    private LinearLayout switchRow(LinearLayout parent, String label, String description, String scopeNote, String key,
                                    boolean editEnabled, Consumer<Boolean> onSaved) {
         LinearLayout item = column(); item.setPadding(dp(20), dp(14), dp(20), dp(14)); item.setBackground(ripple(surface));
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
@@ -936,6 +996,7 @@ public final class MainActivity extends Activity {
         if (!toggle.isEnabled()) toggle.setAlpha(0.45f);
         row.addView(toggle); item.addView(row);
         if (description != null) item.addView(text(description, 13, muted, false));
+        addScopeNote(item, scopeNote, description != null);
         parent.addView(item);
         item.setOnClickListener(view -> { if (toggle.isEnabled()) toggle.toggle(); });
         toggle.setOnCheckedChangeListener((button, enabled) -> {
@@ -951,30 +1012,57 @@ public final class MainActivity extends Activity {
         });
         return item;
     }
-    private void sidebarTimingRow(LinearLayout parent) {
+    private void sidebarTimingRow(LinearLayout parent, String scopeNote) {
+        seekBarRow(parent, SidebarGesture.HOLD_KEY,
+            SidebarGesture.MIN_HOLD_MILLIS, SidebarGesture.MAX_HOLD_MILLIS, 10, SidebarGesture.DEFAULT_HOLD_MILLIS,
+            SidebarGesture::clampHoldMillis,
+            value -> String.format(Locale.ROOT, "触发阈值 · %.2f 秒", value / 1000f),
+            "系统返回震动后的侧边栏触发阈值，0.10 至 0.50 秒",
+            "从系统返回就绪震动开始计时。0.10～0.50 秒，默认 0.30 秒；到期再次震动并切换图标，松手打开，回划取消。",
+            scopeNote);
+    }
+    private void powerSaveThresholdRow(LinearLayout parent, String scopeNote) {
+        seekBarRow(parent, PowerSaveRule.THRESHOLD_KEY,
+            PowerSaveRule.MIN_THRESHOLD, PowerSaveRule.MAX_THRESHOLD, 1, PowerSaveRule.DEFAULT_THRESHOLD,
+            PowerSaveRule::clampThreshold,
+            value -> String.format(Locale.ROOT, "触发电量 · %d%%", value),
+            "未接通电源时自动开启普通省电模式的电池电量阈值，20% 至 80%",
+            "未接通电源时，当电池电量严格低于该阈值自动打开普通省电模式。20%～80%，默认 20%；保存后重启手机生效。",
+            scopeNote);
+    }
+    private void seekBarRow(LinearLayout parent, String key, int min, int max, int step, int defaultValue,
+                            IntUnaryOperator clamp, IntFunction<String> titleFormat, String contentDescription,
+                            String description, String scopeNote) {
         LinearLayout item = column(); item.setPadding(dp(20), dp(18), dp(20), dp(18)); parent.addView(item);
-        int value = SidebarGesture.clampHoldMillis(preferences == null ? SidebarGesture.DEFAULT_HOLD_MILLIS
-            : preferences.getInt(SidebarGesture.HOLD_KEY, SidebarGesture.DEFAULT_HOLD_MILLIS));
-        TextView label = text(String.format(Locale.ROOT, "触发阈值 · %.2f 秒", value / 1000f), 17, ink, true); item.addView(label);
-        SeekBar slider = new SeekBar(this); slider.setMax((SidebarGesture.MAX_HOLD_MILLIS - SidebarGesture.MIN_HOLD_MILLIS) / 10);
-        slider.setProgress((value - SidebarGesture.MIN_HOLD_MILLIS) / 10); slider.setMinHeight(dp(48)); slider.setEnabled(editable());
+        int value = clamp.applyAsInt(preferences == null ? defaultValue : preferences.getInt(key, defaultValue));
+        TextView label = text(titleFormat.apply(value), 17, ink, true); item.addView(label);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax((max - min) / step); slider.setProgress((value - min) / step);
+        slider.setMinHeight(dp(48)); slider.setEnabled(editable());
         slider.setProgressTintList(ColorStateList.valueOf(accent)); slider.setThumbTintList(ColorStateList.valueOf(accent));
-        slider.setContentDescription("系统返回震动后的侧边栏触发阈值，0.10 至 0.50 秒"); item.addView(slider, new LinearLayout.LayoutParams(-1, -2));
-        item.addView(text("从系统返回就绪震动开始计时。0.10～0.50 秒，默认 0.30 秒；到期再次震动并切换图标，松手打开，回划取消。", 13, muted, false));
+        slider.setContentDescription(contentDescription); item.addView(slider, new LinearLayout.LayoutParams(-1, -2));
+        item.addView(text(description, 13, muted, false));
+        addScopeNote(item, scopeNote, true);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private boolean tracking;
             @Override public void onStartTrackingTouch(SeekBar view) { tracking = true; }
             @Override public void onStopTrackingTouch(SeekBar view) { tracking = false; save(); }
             @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                label.setText(String.format(Locale.ROOT, "触发阈值 · %.2f 秒", (SidebarGesture.MIN_HOLD_MILLIS + progress * 10) / 1000f));
+                label.setText(titleFormat.apply(min + progress * step));
                 if (fromUser && !tracking) save();
             }
             private void save() {
                 if (!editable()) return;
-                if (commit(preferences.edit().putInt(SidebarGesture.HOLD_KEY, SidebarGesture.MIN_HOLD_MILLIS + slider.getProgress() * 10))) saved("触发阈值已保存，请重启手机生效。");
+                if (commit(preferences.edit().putInt(key, min + slider.getProgress() * step))) saved("触发阈值已保存，请重启手机生效。");
                 else saveFailed();
             }
         });
+    }
+    private void addScopeNote(LinearLayout parent, String scopeNote, boolean withTopGap) {
+        if (scopeNote == null) return;
+        TextView note = text(scopeNote, 13, getColor(R.color.scope_warning_text), false);
+        if (withTopGap) note.setPadding(0, dp(4), 0, 0);
+        parent.addView(note);
     }
     private boolean commit(SharedPreferences.Editor update) {
         try {

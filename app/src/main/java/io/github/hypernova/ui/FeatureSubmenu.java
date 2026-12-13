@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.hypernova.ui;
+
+import io.github.hypernova.config.Feature;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Groups multi-feature UI flows into shared submenu pages across target packages. */
+enum FeatureSubmenu {
+    SIDEBAR_AND_FREEFORM(
+        "sidebar_freeform",
+        "侧边栏与小窗",
+        "返回手势呼出与阈值、隐藏触发条、外滑收回、小窗关闭按钮",
+        Feature.SIDEBAR_GESTURE,
+        Feature.SIDEBAR_HIDE_TRIGGER,
+        Feature.SIDEBAR_SWIPE_CLOSE,
+        Feature.FREEFORM_CLOSE
+    ),
+    BLUETOOTH_RECONNECT(
+        "bluetooth_reconnect_group",
+        "蓝牙自动重连",
+        "已配对设备自动连接设置、尝试次数与重连状态提示",
+        Feature.BLUETOOTH_RECONNECT,
+        Feature.BLUETOOTH_PROMPTS
+    ),
+    AUTO_POWER_SAVE(
+        "auto_power_save_group",
+        "自动省电",
+        "自动省电设置开关与触发电量阈值（20%～80%）",
+        Feature.AUTO_POWER_SAVE
+    );
+
+    static final String[][] PACKAGES = {
+        {"设置", "com.android.settings"},
+        {"系统界面", "com.android.systemui"},
+        {"系统更新", "com.android.updater"},
+        {"系统桌面", "com.miui.home"},
+        {"手机管家", "com.miui.securitycenter"},
+        {"系统安全组件", "com.miui.guardprovider"},
+        {"日历", "com.android.calendar"},
+        {"天气", "com.miui.weather2"},
+        {"超级小爱", "com.miui.voiceassist"},
+        {"截屏", "com.miui.screenshot"},
+        {"小米运动健康", "com.mi.health"},
+        {"USIM 卡应用", "com.android.stk"},
+        {"SystemHelper", "com.mobiletools.systemhelper"},
+        {"RegService", "com.miui.dmregservice"},
+        {"Analytics", "com.miui.analytics"}
+    };
+
+    final String id, title, summary;
+    final List<Feature> features;
+    final Set<String> packages;
+
+    FeatureSubmenu(String id, String title, String summary, Feature... items) {
+        this.id = id;
+        this.title = title;
+        this.summary = summary;
+        this.features = List.of(items);
+        Set<String> union = new LinkedHashSet<>();
+        for (Feature item : items) union.addAll(item.packages);
+        this.packages = Collections.unmodifiableSet(union);
+    }
+
+    boolean spansMultipleScopes() {
+        return packages.size() > 1;
+    }
+
+    String scopeNote(Feature feature) {
+        if (!spansMultipleScopes() || !features.contains(feature)) return null;
+        List<String> names = packageNames(feature.packages);
+        return names.isEmpty() ? null : "需勾选" + String.join("、", names) + "作用域";
+    }
+
+    static List<String> packageNames(Collection<String> targets) {
+        List<String> names = new ArrayList<>();
+        for (String[] target : PACKAGES) {
+            if (targets.contains(target[1])) names.add(target[0]);
+        }
+        return names;
+    }
+
+    static String[] category(String key) {
+        for (String[] item : PACKAGES) if (item[1].equals(key)) return item;
+        return null;
+    }
+
+    static FeatureSubmenu of(Feature feature) {
+        for (FeatureSubmenu submenu : values()) {
+            if (submenu.features.contains(feature)) return submenu;
+        }
+        return null;
+    }
+
+    static FeatureSubmenu byId(String id) {
+        if (id == null) return null;
+        for (FeatureSubmenu submenu : values()) {
+            if (submenu.id.equals(id)) return submenu;
+        }
+        return null;
+    }
+}

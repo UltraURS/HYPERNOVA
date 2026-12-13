@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.hypernova.ui;
+
+import io.github.hypernova.config.Feature;
+import java.util.Set;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class FeatureSubmenuTest {
+    @Test public void sidebarAndFreeformSpansThreeScopesAndMarksEveryOption() {
+        FeatureSubmenu submenu = FeatureSubmenu.SIDEBAR_AND_FREEFORM;
+        assertEquals("侧边栏与小窗", submenu.title);
+        assertEquals(Set.of("com.android.systemui", "com.miui.home", "com.miui.securitycenter"), submenu.packages);
+        assertTrue(submenu.spansMultipleScopes());
+        assertEquals("需勾选系统桌面、手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_GESTURE));
+        assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_HIDE_TRIGGER));
+        assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_SWIPE_CLOSE));
+        assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.FREEFORM_CLOSE));
+    }
+
+    @Test public void bluetoothReconnectSpansTwoScopesAndMarksAllContainedOptions() {
+        FeatureSubmenu submenu = FeatureSubmenu.BLUETOOTH_RECONNECT;
+        assertEquals("蓝牙自动重连", submenu.title);
+        assertEquals(Set.of("com.android.settings", "com.android.systemui"), submenu.packages);
+        assertTrue(submenu.spansMultipleScopes());
+        assertEquals("需勾选设置、系统界面作用域", submenu.scopeNote(Feature.BLUETOOTH_RECONNECT));
+        assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.BLUETOOTH_PROMPTS));
+    }
+
+    @Test public void autoPowerSaveStaysSingleScopeWithoutCrossScopeWarning() {
+        FeatureSubmenu submenu = FeatureSubmenu.AUTO_POWER_SAVE;
+        assertEquals("自动省电", submenu.title);
+        assertEquals(Set.of("com.miui.securitycenter"), submenu.packages);
+        assertFalse(submenu.spansMultipleScopes());
+        assertNull(submenu.scopeNote(Feature.AUTO_POWER_SAVE));
+    }
+
+    @Test public void mapsFeaturesAndIdsConsistentlyWithoutStealingUnrelatedFeatures() {
+        assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.of(Feature.FREEFORM_CLOSE));
+        assertSame(FeatureSubmenu.BLUETOOTH_RECONNECT, FeatureSubmenu.of(Feature.BLUETOOTH_PROMPTS));
+        assertSame(FeatureSubmenu.AUTO_POWER_SAVE, FeatureSubmenu.of(Feature.AUTO_POWER_SAVE));
+        assertNull(FeatureSubmenu.of(Feature.TRAFFIC));
+        assertNull(FeatureSubmenu.of(Feature.SCREENSHOT_MENU));
+        for (FeatureSubmenu submenu : FeatureSubmenu.values()) {
+            assertSame(submenu, FeatureSubmenu.byId(submenu.id));
+        }
+        assertNull(FeatureSubmenu.byId("unknown"));
+    }
+}

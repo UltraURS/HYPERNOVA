@@ -3,7 +3,13 @@ package io.github.hypernova.feature.power;
 
 /** Trigger once per unplugged low-battery interval, without fighting manual mode changes. */
 public final class PowerSaveRule {
+    public static final String THRESHOLD_KEY = "auto_power_save_threshold";
+    public static final int MIN_THRESHOLD = 20, MAX_THRESHOLD = 80, DEFAULT_THRESHOLD = 20;
     private boolean handled;
+
+    public static int clampThreshold(int value) {
+        return Math.max(MIN_THRESHOLD, Math.min(MAX_THRESHOLD, value));
+    }
 
     public void reset() { handled = false; }
 

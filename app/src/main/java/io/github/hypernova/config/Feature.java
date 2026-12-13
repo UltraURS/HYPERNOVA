@@ -18,7 +18,7 @@ public enum Feature {
     FREEFORM_CLOSE("freeform_close_button", "小窗右上角关闭按钮", "在普通小窗右上角显示 ×，点击沿用系统原生关闭：退出当前小窗并将任务转到后台。", "com.android.systemui"),
     BLUETOOTH_RECONNECT("bluetooth_reconnect", "蓝牙自动重连", "在系统蓝牙的已配对设备详情页增加自动连接和 1～5 次尝试设置，每台默认关闭。需同时勾选设置与系统界面作用域；手动断开后暂停，重新开蓝牙或重启恢复。", "com.android.settings", "com.android.systemui"),
     BLUETOOTH_PROMPTS("bluetooth_reconnect_prompts", "蓝牙重连提示", "尝试重连、成功或次数耗尽时显示短暂文字提示。需先开启蓝牙自动重连；仅关闭提示不会停止重连。", "com.android.systemui"),
-    AUTO_POWER_SAVE("auto_power_save_options", "自动省电设置", "在系统省电模式页增加 HYPERNOVA 分类，可设置未接电时低于 20%～80% 自动开启省电。页面内开关默认关闭、阈值默认 20%，保存后立即生效。", "com.miui.securitycenter"),
+    AUTO_POWER_SAVE("auto_power_save_options", "自动省电设置", "未接通电源且未开启省电或超级省电时，电量严格低于设定阈值（20%～80%）自动打开普通省电模式；本轮手动关闭后不再重复开启。", "com.miui.securitycenter"),
     XIAOAI_CUSTOM("xiaoai_custom", "自定义模型与人格", "在超级小爱设置中管理 API Key 和模型，在侧栏的“人格”中设置头像、身份、性格与表达风格。仅参考自定义人格需使用自定义模型。", "com.miui.voiceassist"),
     SCREENSHOT_MENU("screenshot_tile_menu", "控制中心截屏菜单", "长按截屏磁贴可选择截屏、区域截屏或长截屏。区域截屏在系统选区界面保存。需勾选系统界面和截屏作用域。", "com.android.systemui", "com.miui.screenshot"),
     SYSTEM_HELPER_APP_STATS("systemhelper_disable_app_stats", "停用应用统计", "停止 SystemHelper 采集和上报应用使用时长、按应用流量，并拦截该类缓存记录的补传。保留终端登记。", "com.mobiletools.systemhelper"),

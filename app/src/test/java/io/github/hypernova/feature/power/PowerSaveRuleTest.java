@@ -108,4 +108,13 @@ public class PowerSaveRuleTest {
         assertTrue(rule.observeRecovery(60, 60, 100, 0));
         assertTrue(rule.shouldEnable(true, 60, 59, 100, 0, false));
     }
+
+    @Test
+    public void clampThresholdBoundsModuleValues() {
+        assertEquals(PowerSaveRule.MIN_THRESHOLD, PowerSaveRule.clampThreshold(0));
+        assertEquals(PowerSaveRule.MIN_THRESHOLD, PowerSaveRule.clampThreshold(20));
+        assertEquals(45, PowerSaveRule.clampThreshold(45));
+        assertEquals(PowerSaveRule.MAX_THRESHOLD, PowerSaveRule.clampThreshold(80));
+        assertEquals(PowerSaveRule.MAX_THRESHOLD, PowerSaveRule.clampThreshold(100));
+    }
 }
