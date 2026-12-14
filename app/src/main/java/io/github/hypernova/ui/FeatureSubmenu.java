@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Set;
 
 /** Groups multi-feature UI flows into shared submenu pages across target packages. */
-enum FeatureSubmenu {
+public enum FeatureSubmenu {
     NOTIFICATIONS_AND_CONTROL_CENTER(
         "notifications_control_center",
         "通知与控制中心",

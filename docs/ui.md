@@ -2,7 +2,7 @@
 
 0.2.3-dev 根据用户的页面对应反馈和 SukiSU 首页截图，调整首页／设置／关于三页；0.2.4-dev 增加页面切换动画。保留 Miuix 风格的中性灰背景、圆角卡片、应用图标／名称／包名列表和蓝色胶囊开关。颜色资源提供系统浅色和深色两套，字体跟随系统缩放。
 
-当前工程继续使用 Android 原生 View，没有引入 Compose 或 Miuix SDK。样式参考用户截图和 [Miuix 官方主题说明](https://compose-miuix-ui.github.io/miuix/guide/theme)，图标使用独立绘制的矢量资源；应用图标通过 PackageManager 读取，缺失包使用系统默认图标。没有从 HyperCeiler APK 提取 UI 组件或素材。
+0.3.4-dev 引入 `top.yukonga.miuix.kmp:miuix-android:0.7.2`（[compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)）与 Jetpack Compose 重构 `MainActivity`、`HypernovaScreen` 及 `CornerFavoritesActivity` 的布局与控件（`Scaffold`、`TopAppBar`、`SmallTopAppBar`、`NavigationBar`、`Card`、`SuperArrow`、`SuperSwitch`、`Slider`、`InputField`、`TabRowWithContour` 等），并在调试构建中通过 R8 `-dontobfuscate` 裁剪未使用的库代码以控制 APK 体积。图标仍以应用矢量资源、`PackageManager` 读取与自绘矢量为主，首页与关于页共用帧驱动的 `NovaDynamicBackground` 持续动画背景，避免切页动画后关于页停帧；未从 HyperCeiler APK 提取 UI 组件或素材。
 
 ## 三页与导航
 

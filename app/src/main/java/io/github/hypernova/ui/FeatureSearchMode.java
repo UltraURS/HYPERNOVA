@@ -4,12 +4,12 @@ package io.github.hypernova.ui;
 import io.github.hypernova.config.Feature;
 import java.util.Locale;
 
-enum FeatureSearchMode {
+public enum FeatureSearchMode {
     NAME("开关名"),
     DESCRIPTION("功能描述"),
     ALL("全部");
 
-    final String label;
+    public final String label;
 
     FeatureSearchMode(String label) {
         this.label = label;

@@ -1,6 +1,6 @@
 # HYPERNOVA 开发交接
 
-交接基线：源码版本 **0.3.3-dev**，整理日期 **2026-11-30**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
+交接基线：源码版本 **0.3.4-dev**，整理日期 **2026-12-14**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
 
 ## 先读这些文件
 
@@ -56,7 +56,7 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 | `hook/ModuleEntry.java` | 统一包名/进程路由；验证配置、目标固件和 APK 后分发各功能 |
 | `hook/HookLog.java` | LSPosed 日志辅助；错误应按功能记录，避免一个 Hook 失败阻止其他功能 |
 | `compat/DeviceProfile.java` | 唯一支持的 fingerprint、目标包版本、拆分包拒绝条件和 APK SHA-256 校验 |
-| `ui/MainActivity.java` | Miuix 风格界面、包名分类、搜索、主页和关于页 |
+| `ui/MainActivity.kt`、`ui/HypernovaScreen.kt`、`ui/NovaDynamicBackground.kt`、`ui/CornerFavoritesActivity.kt` | 基于 `compose-miuix-ui/miuix` 的 Miuix Compose 模块界面、主页与关于页共用的持续动态背景、包名/子菜单分类、搜索与底角斜划收藏应用长按拖动排序 |
 | `feature/*/` | 每个功能独立目录；纯逻辑状态机尽可能不依赖 Android/Xposed |
 | `app/src/hostApi/` 与 `app/src/hostBridge/` | 通知置顶所需宿主签名 stub 和 bridge 源码；stub 不能被打进主 APK DEX |
 | `app/src/modern/resources/META-INF/xposed/` | 现代入口、模块属性与默认作用域声明；常规构建才会打入 |
@@ -64,7 +64,7 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 | `docs/adaptation/` | 按设备和功能记录证据、Hook 契约、风险与验证状态 |
 | `tools/` | APK/DEX 样本核验、人格 Hook 回归等辅助脚本 |
 
-当前主导航页有视图缓存，首页功能数变化时才重建首页；滑动/点击后的结算动画最长约 180ms。`ThemePage` 的动态背景每 100ms 自刷新一次，页面横向平移时暂停自主刷新以减轻切页负载。首次创建未缓存页面仍会在 UI 线程构建一次。
+当前主导航基于 Miuix `HorizontalPager` 与 `NavigationBar`，`NovaDynamicBackground` 通过 Compose 帧驱动渲染首页与关于页共用的蓝青轨道与星光动态背景（两页均保持连续刷新），通过 R8 `-dontobfuscate` 裁剪未使用的 Miuix 与 Compose 代码。
 
 模块加载顺序大致为：确认包和进程 → `Application.attach` 后读取配置快照 → 校验 API 35 与完整 fingerprint → 校验相关宿主 APK 的版本、单 APK 结构和 SHA-256 → 安装 Hook。若任何必需证据不匹配，跳过该功能。不要移除 `DeviceProfile` 门禁来“让它先跑起来”。
 
@@ -93,7 +93,7 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 
 ## 版本与构建
 
-当前源码 `app/build.gradle` 标注：开发版 **0.3.3-dev / versionCode 42**，迁移包 **0.3.3-migration / versionCode 38**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
+当前源码 `app/build.gradle` 标注：开发版 **0.3.4-dev / versionCode 43**，迁移包 **0.3.4-migration / versionCode 39**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
 
 推荐使用 [BUILDING.md](BUILDING.md) 中的 `build.ps1`。它默认依次运行单元测试、Lint 和 assemble；若只需构建开发 APK，可直接运行 `:app:assembleDebug`。当前本机的 Gradle 8.9 位于项目外部工具目录，不能写死到共享工程；新环境可用 Wrapper 下载，或通过 `-GradleHome` 指定本机 Gradle 8.9。SDK、Gradle 缓存和调试密钥位于被忽略的 `.local/`。
 
