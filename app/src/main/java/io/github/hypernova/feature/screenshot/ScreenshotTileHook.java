@@ -1,5 +1,10 @@
 package io.github.hypernova.feature.screenshot;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.AnimatorSet;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -10,6 +15,7 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -17,9 +23,13 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
@@ -104,7 +114,8 @@ public final class ScreenshotTileHook {
     }
 
     private void show(View anchor, Object tile, Object expandable) {
-        if (popup != null) popup.dismiss();
+        if (popup instanceof AnimatedMenuPopup active) active.dismissNow();
+        else if (popup != null) popup.dismiss();
         Context themed = anchor.getContext();
         Rect visible = new Rect();
         anchor.getWindowVisibleDisplayFrame(visible);
@@ -115,22 +126,36 @@ public final class ScreenshotTileHook {
             == Configuration.UI_MODE_NIGHT_YES;
         int ink = dark ? 0xfff3f4f6 : 0xff191d24;
         int accent = dark ? 0xff9bc7ff : 0xff1765c2;
+        int cornerRadius = dp(themed, 20);
         GradientDrawable surface = new GradientDrawable();
         surface.setColor(dark ? 0xff292d34 : 0xfff9faff);
-        surface.setCornerRadius(dp(themed, 20));
+        surface.setCornerRadius(cornerRadius);
         LinearLayout rows = new LinearLayout(themed);
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setPadding(dp(themed, 6), dp(themed, 6), dp(themed, 6), dp(themed, 6));
         ScrollView content = new ScrollView(themed);
         content.setVerticalScrollBarEnabled(false);
         content.addView(rows);
-        PopupWindow menu = new PopupWindow(content, width, WindowManager.LayoutParams.WRAP_CONTENT, true);
-        menu.setBackgroundDrawable(surface);
+
+        FrameLayout card = new FrameLayout(themed);
+        card.setBackground(surface);
+        card.setClipToOutline(true);
+        card.setElevation(dp(themed, 9));
+        card.addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        FrameLayout root = new FrameLayout(themed);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+
+        AnimatedMenuPopup menu = new AnimatedMenuPopup(root, card);
+        menu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         menu.setOutsideTouchable(true);
-        menu.setElevation(dp(themed, 9));
+        menu.setElevation(0f);
         menu.setIsLaidOutInScreen(true);
         menu.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         menu.setAnimationStyle(0);
+        menu.setEnterTransition(null);
+        menu.setExitTransition(null);
         String[] labels = {"截屏", "区域截屏", "长截屏"};
         int[] requests = {0, ScreenshotAppHook.REGION_REQUEST, ScreenshotAppHook.LONG_REQUEST};
         for (int index = 0; index < labels.length; index++) {
@@ -152,6 +177,7 @@ public final class ScreenshotTileHook {
             row.setBackground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x26ffffff : 0x180b3165), null, mask));
             row.setFocusable(true);
             row.setOnClickListener(view -> {
+                if (menu.isClosing()) return;
                 menu.dismiss();
                 select(tile, expandable, request);
             });
@@ -160,7 +186,6 @@ public final class ScreenshotTileHook {
         content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(visible.height(), View.MeasureSpec.AT_MOST));
         int height = content.getMeasuredHeight();
-        menu.setHeight(height);
         int[] location = new int[2];
         anchor.getLocationOnScreen(location);
         int x = Math.max(visible.left, Math.min(
@@ -169,18 +194,182 @@ public final class ScreenshotTileHook {
         if (y + height > visible.bottom) y = location[1] - gap - height;
         y = Math.max(visible.top, Math.min(y, visible.bottom - height));
 
+        DisplayMetrics dm = themed.getResources().getDisplayMetrics();
+        int displayWidth = Math.max(dm.widthPixels, visible.right);
+        int displayHeight = Math.max(dm.heightPixels, visible.bottom);
+        int[] shadowPad = resolveShadowPadding(
+            x, y, width, height, displayWidth, displayHeight,
+            dp(themed, 16), dp(themed, 12), dp(themed, 20));
+        root.setPadding(shadowPad[0], shadowPad[1], shadowPad[2], shadowPad[3]);
+        root.addView(card, new FrameLayout.LayoutParams(width, height));
+        root.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                float tx = event.getX();
+                float ty = event.getY();
+                if (tx < card.getLeft() || tx >= card.getRight() || ty < card.getTop() || ty >= card.getBottom()) {
+                    if (!menu.isClosing()) menu.dismiss();
+                    return true;
+                }
+            }
+            return false;
+        });
+        menu.setWidth(width + shadowPad[0] + shadowPad[2]);
+        menu.setHeight(height + shadowPad[1] + shadowPad[3]);
+        card.setPivotX(resolveMenuPivotX(location[0], anchor.getWidth(), x, width, cornerRadius));
+        card.setPivotY(resolveMenuPivotY(location[1], anchor.getHeight(), y, height));
+        menu.prepareEnter();
+
         View.OnAttachStateChangeListener dismissOnDetach = new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) { }
-            @Override public void onViewDetachedFromWindow(View view) { menu.dismiss(); }
+            @Override public void onViewDetachedFromWindow(View view) { menu.dismissNow(); }
         };
         menu.setOnDismissListener(() -> {
             anchor.removeOnAttachStateChangeListener(dismissOnDetach);
             if (popup == menu) popup = null;
         });
         // A dropdown follows every subsequent anchor layout; this menu uses one screen position.
-        menu.showAtLocation(anchor.getRootView(), Gravity.TOP | Gravity.LEFT, x, y);
+        menu.showAtLocation(anchor.getRootView(), Gravity.TOP | Gravity.LEFT, x - shadowPad[0], y - shadowPad[1]);
         anchor.addOnAttachStateChangeListener(dismissOnDetach);
         popup = menu;
+        menu.animateIn();
+    }
+
+    static float resolveMenuPivotX(int anchorLeft, int anchorWidth, int menuX, int menuWidth, float cornerRadiusPx) {
+        float minX = Math.min(menuWidth * 0.5f, Math.max(0f, cornerRadiusPx));
+        float maxX = Math.max(minX, menuWidth - minX);
+        float targetX = (anchorLeft + anchorWidth * 0.5f) - menuX;
+        return Math.max(minX, Math.min(maxX, targetX));
+    }
+
+    static float resolveMenuPivotY(int anchorTop, int anchorHeight, int menuY, int menuHeight) {
+        float menuCenterY = menuY + menuHeight * 0.5f;
+        float anchorCenterY = anchorTop + anchorHeight * 0.5f;
+        return menuCenterY < anchorCenterY ? menuHeight : 0f;
+    }
+
+    static int[] resolveShadowPadding(int menuX, int menuY, int menuWidth, int menuHeight,
+                                      int displayWidth, int displayHeight,
+                                      int padX, int padTop, int padBottom) {
+        int left = Math.max(0, Math.min(padX, menuX));
+        int top = Math.max(0, Math.min(padTop, menuY));
+        int right = Math.max(0, Math.min(padX, displayWidth - (menuX + menuWidth)));
+        int bottom = Math.max(0, Math.min(padBottom, displayHeight - (menuY + menuHeight)));
+        return new int[]{left, top, right, bottom};
+    }
+
+    private static final class AnimatedMenuPopup extends PopupWindow {
+        private static final float COLLAPSED_SCALE = 0.80f;
+        private static final long ENTER_DURATION_MS = 220L;
+        private static final long EXIT_DURATION_MS = 160L;
+
+        private final View card;
+        private AnimatorSet running;
+        private boolean closing;
+        private boolean forceImmediate;
+
+        AnimatedMenuPopup(View contentView, View card) {
+            super(contentView, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, true);
+            this.card = card;
+        }
+
+        boolean isClosing() {
+            return closing;
+        }
+
+        void prepareEnter() {
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                card.setAlpha(1f);
+                card.setScaleX(1f);
+                card.setScaleY(1f);
+                return;
+            }
+            card.setAlpha(0f);
+            card.setScaleX(COLLAPSED_SCALE);
+            card.setScaleY(COLLAPSED_SCALE);
+        }
+
+        void animateIn() {
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                card.setAlpha(1f);
+                card.setScaleX(1f);
+                card.setScaleY(1f);
+                return;
+            }
+            cancelRunning();
+            AnimatorSet set = new AnimatorSet();
+            set.playTogether(
+                ObjectAnimator.ofFloat(card, View.ALPHA, 0f, 1f),
+                ObjectAnimator.ofFloat(card, View.SCALE_X, COLLAPSED_SCALE, 1f),
+                ObjectAnimator.ofFloat(card, View.SCALE_Y, COLLAPSED_SCALE, 1f)
+            );
+            set.setDuration(ENTER_DURATION_MS);
+            set.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+            set.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator animation) {
+                    if (running == set) running = null;
+                }
+
+                @Override public void onAnimationCancel(Animator animation) {
+                    if (running == set) running = null;
+                }
+            });
+            running = set;
+            set.start();
+        }
+
+        @Override public void dismiss() {
+            if (!isShowing()) return;
+            if (forceImmediate || !ValueAnimator.areAnimatorsEnabled() || !card.isAttachedToWindow()) {
+                dismissNow();
+                return;
+            }
+            if (closing) return;
+            closing = true;
+            cancelRunning();
+            float startAlpha = card.getAlpha();
+            float startScaleX = card.getScaleX();
+            float startScaleY = card.getScaleY();
+            final boolean[] canceled = new boolean[1];
+            AnimatorSet set = new AnimatorSet();
+            set.playTogether(
+                ObjectAnimator.ofFloat(card, View.ALPHA, startAlpha, 0f),
+                ObjectAnimator.ofFloat(card, View.SCALE_X, startScaleX, COLLAPSED_SCALE),
+                ObjectAnimator.ofFloat(card, View.SCALE_Y, startScaleY, COLLAPSED_SCALE)
+            );
+            set.setDuration(EXIT_DURATION_MS);
+            set.setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f));
+            set.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationCancel(Animator animation) {
+                    canceled[0] = true;
+                    if (running == set) running = null;
+                }
+
+                @Override public void onAnimationEnd(Animator animation) {
+                    if (running == set) running = null;
+                    if (!canceled[0]) finishDismiss();
+                }
+            });
+            running = set;
+            set.start();
+        }
+
+        void dismissNow() {
+            closing = true;
+            forceImmediate = true;
+            cancelRunning();
+            finishDismiss();
+        }
+
+        private void cancelRunning() {
+            AnimatorSet current = running;
+            running = null;
+            if (current != null) current.cancel();
+        }
+
+        private void finishDismiss() {
+            forceImmediate = true;
+            if (super.isShowing()) super.dismiss();
+        }
     }
 
     private void select(Object tile, Object expandable, int request) {

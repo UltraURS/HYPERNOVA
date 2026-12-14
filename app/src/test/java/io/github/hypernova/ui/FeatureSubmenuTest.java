@@ -48,6 +48,14 @@ public class FeatureSubmenuTest {
         assertNull(submenu.scopeNote(Feature.AUTO_POWER_SAVE));
     }
 
+    @Test public void chargeControlStaysSingleScopeWithoutCrossScopeWarning() {
+        FeatureSubmenu submenu = FeatureSubmenu.CHARGE_CONTROL;
+        assertEquals("控制充电", submenu.title);
+        assertEquals(Set.of("com.miui.securitycenter"), submenu.packages);
+        assertFalse(submenu.spansMultipleScopes());
+        assertNull(submenu.scopeNote(Feature.CHARGE_CONTROL));
+    }
+
     @Test public void notificationsAndControlCenterSpansTwoScopesAndMarksAllOptions() {
         FeatureSubmenu submenu = FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER;
         assertEquals("通知与控制中心", submenu.title);
@@ -65,8 +73,10 @@ public class FeatureSubmenuTest {
         assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.of(Feature.FREEFORM_CLOSE));
         assertSame(FeatureSubmenu.BLUETOOTH_RECONNECT, FeatureSubmenu.of(Feature.BLUETOOTH_PROMPTS));
         assertSame(FeatureSubmenu.AUTO_POWER_SAVE, FeatureSubmenu.of(Feature.AUTO_POWER_SAVE));
+        assertSame(FeatureSubmenu.CHARGE_CONTROL, FeatureSubmenu.of(Feature.CHARGE_CONTROL));
         assertNull(FeatureSubmenu.of(Feature.CALENDAR_ADS));
         assertNull(FeatureSubmenu.of(Feature.OTA_ENTRY));
+        assertNull(FeatureSubmenu.of(Feature.PACKAGEINSTALLER_SKIP_RISK_CHECK));
         for (FeatureSubmenu submenu : FeatureSubmenu.values()) {
             assertSame(submenu, FeatureSubmenu.byId(submenu.id));
         }

@@ -4,6 +4,7 @@ package io.github.hypernova.config;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.AtomicFile;
+import io.github.hypernova.feature.power.ChargeControlRule;
 import io.github.hypernova.feature.power.PowerSaveRule;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import java.io.File;
@@ -24,6 +25,7 @@ public final class LegacyConfigMigration {
         for (Feature feature : Feature.values()) data.put(feature.key, preferences.getBoolean(feature.key, false));
         data.put(SidebarGesture.HOLD_KEY, preferences.getInt(SidebarGesture.HOLD_KEY, SidebarGesture.DEFAULT_HOLD_MILLIS));
         data.put(PowerSaveRule.THRESHOLD_KEY, preferences.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
+        data.put(ChargeControlRule.THRESHOLD_KEY, preferences.getInt(ChargeControlRule.THRESHOLD_KEY, ChargeControlRule.DEFAULT_THRESHOLD));
         byte[] bytes = data.toString().getBytes(StandardCharsets.UTF_8);
         AtomicFile file = backupFile(context);
         FileOutputStream output = file.startWrite();
@@ -53,6 +55,8 @@ public final class LegacyConfigMigration {
             edit.putInt(SidebarGesture.HOLD_KEY, SidebarGesture.clampHoldMillis(data.getInt(SidebarGesture.HOLD_KEY)));
             edit.putInt(PowerSaveRule.THRESHOLD_KEY,
                 PowerSaveRule.clampThreshold(data.optInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD)));
+            edit.putInt(ChargeControlRule.THRESHOLD_KEY,
+                ChargeControlRule.clampThreshold(data.optInt(ChargeControlRule.THRESHOLD_KEY, ChargeControlRule.DEFAULT_THRESHOLD)));
         }
         if (!edit.commit()) return false;
         if (data != null) file.delete();

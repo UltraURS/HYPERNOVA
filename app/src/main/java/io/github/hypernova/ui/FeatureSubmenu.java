@@ -52,6 +52,13 @@ enum FeatureSubmenu {
         "自动省电设置开关与触发电量阈值（20%～80%）",
         null,
         Feature.AUTO_POWER_SAVE
+    ),
+    CHARGE_CONTROL(
+        "charge_control_group",
+        "控制充电",
+        "开启充电控制开关与断开阈值（50%～100%）",
+        null,
+        Feature.CHARGE_CONTROL
     );
 
     static final String[][] PACKAGES = {
@@ -61,6 +68,7 @@ enum FeatureSubmenu {
         {"系统桌面", "com.miui.home"},
         {"手机管家", "com.miui.securitycenter"},
         {"系统安全组件", "com.miui.guardprovider"},
+        {"应用包管理组件", "com.miui.packageinstaller"},
         {"日历", "com.android.calendar"},
         {"天气", "com.miui.weather2"},
         {"超级小爱", "com.miui.voiceassist"},

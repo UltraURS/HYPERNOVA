@@ -503,6 +503,29 @@
       "version_name": "2.5.6-20251106.0",
       "version_code": 256,
       "id": "guardprovider"
+    },
+    {
+      "file": "apks/应用包管理组件_5.3.7.0.0-20250916..apk",
+      "bytes": 11146401,
+      "sha256": "64731d0f1261eddae6f8d1d4d59d6b2328b9b608df560e9cc4b23f0496ee4287",
+      "dex": [
+        {
+          "name": "classes.dex",
+          "bytes": 8075128
+        },
+        {
+          "name": "classes2.dex",
+          "bytes": 893736
+        }
+      ],
+      "native_abis": [
+        "arm64-v8a"
+      ],
+      "has_manifest": true,
+      "package": "com.miui.packageinstaller",
+      "version_name": "5.3.7.0.0-20250916",
+      "version_code": 53700,
+      "id": "packageinstaller"
     }
   ],
   "additional_inputs": [
@@ -2547,6 +2570,108 @@
       "dex": "classes.dex",
       "kind": "method",
       "member": "Lcom/android/stk/StkAppService;->sendResponse(Landroid/os/Bundle;I)V"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "LC2/h;->c(Landroid/content/Context;Landroid/net/Uri;)Z"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "LC2/h;->b(Ljava/lang/String;)Z"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lo2/h;-><init>(Ljava/lang/String;Lcom/miui/packageInstaller/g;Landroid/net/Uri;)V"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lo2/h;->g0(I)V"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lo2/h;->j0()Z"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lo2/h;->S()Z"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lcom/miui/packageInstaller/e$a;->a(Ljava/lang/String;)Lcom/miui/packageInstaller/model/CloudParams;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "field",
+      "member": "Lcom/miui/packageInstaller/model/CloudParams;->useSystemAppRules:Ljava/lang/Boolean;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "field",
+      "member": "Lcom/miui/packageInstaller/model/CloudParams;->showAdsBefore:Ljava/lang/Boolean;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "field",
+      "member": "Lcom/miui/packageInstaller/model/CloudParams;->showAdsAfter:Ljava/lang/Boolean;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lk2/b;->g(Lcom/miui/packageInstaller/model/CloudParams;Lcom/miui/packageInstaller/model/Virus;)Lk2/b$a;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "field",
+      "member": "Lk2/b$a;->a:Lk2/b$a;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lx2/p;->C(Ljava/util/List;Ljava/util/List;)V"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lu2/c;->u0()Lcom/miui/packageInstaller/model/ApkInfo;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lcom/miui/packageInstaller/model/ApkInfo;->getPackageInfo()Landroid/content/pm/PackageInfo;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lu2/c;->t0()Lcom/miui/packageInstaller/NewInstallerPrepareActivity;"
+    },
+    {
+      "input_id": "packageinstaller",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Lcom/miui/packageInstaller/ui/listcomponets/AppPermissionsInfoViewObject;-><init>(Landroid/content/Context;Lcom/miui/packageInstaller/model/ApkInfo;LJ2/d;LK2/c;)V"
     }
   ]
 }

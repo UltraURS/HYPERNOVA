@@ -39,6 +39,10 @@ public final class DeviceProfile {
             return verifyApk(context, packageName, 256L,
                 "924a2f9862683e6122dbffd77b9069ba4c9efca853f1ae73090368fc0f72b30d");
         }
+        if ("com.miui.packageinstaller".equals(packageName)) {
+            return verifyApk(context, packageName, 53700L,
+                "64731d0f1261eddae6f8d1d4d59d6b2328b9b608df560e9cc4b23f0496ee4287");
+        }
         if ("com.mobiletools.systemhelper".equals(packageName)) {
             return verifyApk(context, packageName, 31L,
                 "5267008ede808c467988df588915791d21a6f1f3fbe219c57b125a235000df4f");

@@ -16,6 +16,7 @@
         <package android:name="com.miui.voiceassist" />
         <package android:name="com.miui.screenshot" />
         <package android:name="com.miui.guardprovider" />
+        <package android:name="com.miui.packageinstaller" />
         <package android:name="com.mobiletools.systemhelper" />
         <package android:name="com.miui.dmregservice" />
         <package android:name="com.miui.analytics" />

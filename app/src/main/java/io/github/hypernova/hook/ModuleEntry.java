@@ -32,7 +32,9 @@ import io.github.hypernova.feature.ads.CalendarAdHook;
 import io.github.hypernova.feature.ads.WeatherAdHook;
 import io.github.hypernova.feature.bluetooth.BluetoothReconnectHook;
 import io.github.hypernova.feature.bluetooth.BluetoothSettingsHook;
+import io.github.hypernova.feature.packageinstaller.PackageInstallerHook;
 import io.github.hypernova.feature.power.AutoPowerSaveHook;
+import io.github.hypernova.feature.power.ChargeControlHook;
 import io.github.hypernova.feature.power.PowerSaveRule;
 import io.github.hypernova.feature.privacy.PrivacyTelemetryHook;
 import io.github.hypernova.feature.stk.StkWelcomeHook;
@@ -70,7 +72,8 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
             && (packageName.equals(processName) || (packageName + ":photo_editor").equals(processName));
         boolean powerWorker = "com.miui.securitycenter".equals(packageName) && "com.miui.securitycenter.remote".equals(processName);
         boolean guardProvider = "com.miui.guardprovider".equals(packageName) && "com.miui.guardprovider:ai".equals(processName);
-        if (!(systemui || settings || home || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || powerWorker || guardProvider)) return;
+        boolean packageInstaller = PackageInstallerHook.PACKAGE.equals(packageName) && packageName.equals(processName);
+        if (!(systemui || settings || home || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || powerWorker || guardProvider || packageInstaller)) return;
         HookLog.info("LOAD " + processName);
         if (!DeviceProfile.matchesBuild()) { HookLog.info("UNSUPPORTED build"); return; }
         XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
@@ -102,6 +105,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         boolean bluetooth = prefs.getBoolean(Feature.BLUETOOTH_RECONNECT.key, false);
                         boolean bluetoothPrompts = prefs.getBoolean(Feature.BLUETOOTH_PROMPTS.key, false);
                         boolean autoPower = prefs.getBoolean(Feature.AUTO_POWER_SAVE.key, false);
+                        boolean chargeControl = prefs.getBoolean(Feature.CHARGE_CONTROL.key, false);
                         boolean screenshotMenu = prefs.getBoolean(Feature.SCREENSHOT_MENU.key, false);
                         boolean helperAppStats = systemHelper && prefs.getBoolean(Feature.SYSTEM_HELPER_APP_STATS.key, false);
                         boolean helperSignalStats = systemHelper && prefs.getBoolean(Feature.SYSTEM_HELPER_SIGNAL_STATS.key, false);
@@ -109,18 +113,20 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         boolean analyticsUsage = analytics && prefs.getBoolean(Feature.ANALYTICS_USAGE_STATS.key, false);
                         boolean guardCapture = guardProvider && prefs.getBoolean(Feature.GUARDPROVIDER_BLOCK_CAPTURE.key, false);
                         boolean guardUpload = guardProvider && prefs.getBoolean(Feature.GUARDPROVIDER_BLOCK_UPLOAD.key, false);
+                        boolean packageInstallerSkipRisk = packageInstaller && prefs.getBoolean(Feature.PACKAGEINSTALLER_SKIP_RISK_CHECK.key, false);
                         int holdMillis = prefs.getInt(SidebarGesture.HOLD_KEY, SidebarGesture.DEFAULT_HOLD_MILLIS);
                         int cornerSpeedTenths = CornerWheelModel.clampSpeedTenths(
                             prefs.getInt(CornerWheelModel.SPEED_KEY, CornerWheelModel.DEFAULT_SPEED_TENTHS));
                         int powerThreshold = PowerSaveRule.clampThreshold(
                             prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
-                        if (powerWorker ? !autoPower : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
+                        if (powerWorker ? !(autoPower || chargeControl) : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
                             : home ? !(sidebar || cornerWheel) : calendar ? !calendarAds : weather ? !weatherAds
                             : health ? !prefs.getBoolean(Feature.HEALTH_FORCE_UPDATE.key, false)
                             : stk ? !prefs.getBoolean(Feature.STK_WELCOME.key, false)
                             : privacyHost ? !(helperAppStats || helperSignalStats || regAppStats || analyticsUsage)
                             : xiaoai ? !prefs.getBoolean(Feature.XIAOAI_CUSTOM.key, false) : screenshot ? !screenshotMenu
-                            : guardProvider ? !(guardCapture || guardUpload) : !(sidebar || hideTrigger || swipeClose)) {
+                            : guardProvider ? !(guardCapture || guardUpload)
+                            : packageInstaller ? !packageInstallerSkipRisk : !(sidebar || hideTrigger || swipeClose)) {
                             HookLog.info(processName + " DISABLED"); return;
                         }
                         if (!(powerWorker ? DeviceProfile.verifyPowerCenter(context) : DeviceProfile.verify(context, packageName))) {
@@ -165,7 +171,11 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                             () -> XiaoAiHook.install(context, loader));
                         else if (screenshot) ScreenshotAppHook.install(loader, packageName.equals(processName));
                         else if (guardProvider) GuardProviderHook.install(loader, guardCapture, guardUpload);
-                        else if (powerWorker) AutoPowerSaveHook.install(context, powerThreshold);
+                        else if (packageInstaller) PackageInstallerHook.install(loader);
+                        else if (powerWorker) {
+                            if (autoPower) AutoPowerSaveHook.install(context, powerThreshold);
+                            if (chargeControl) ChargeControlHook.install(context, prefs, config);
+                        }
                         else new Handler(Looper.getMainLooper()).post(() -> {
                             if (hideTrigger) SidebarTriggerHook.install(loader);
                             if (sidebar) SidebarPanelHook.install(loader);
@@ -174,7 +184,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                     } catch (Throwable error) { HookLog.error(packageName, error); }
                 };
                 // These hooks must be ready before the target receives its first request or runs startup tasks.
-                if (screenshot || health || stk || privacyHost || guardProvider) setup.run();
+                if (screenshot || health || stk || privacyHost || guardProvider || packageInstaller) setup.run();
                 else new Thread(setup, "HYPERNOVA-setup").start();
             }
         });

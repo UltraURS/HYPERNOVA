@@ -1,6 +1,6 @@
 # HYPERNOVA 开发交接
 
-交接基线：源码版本 **0.3.4.1-dev**，整理日期 **2026-12-14**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
+交接基线：源码版本 **0.3.6-dev**，整理日期 **2026-12-14**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
 
 ## 先读这些文件
 
@@ -79,7 +79,7 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 | `com.android.systemui` | 今日移动流量磁贴、通知锁定/置顶、一键清理、小窗关闭按钮、蓝牙重连与提示、截屏磁贴菜单 |
 | `com.android.settings` | 隐藏已定位的 OTA/恢复出厂入口，蓝牙详情页重连设置 |
 | `com.miui.home` 主进程 | 基于系统返回手势的左右侧边栏呼出、竖屏底角斜划四分之一圆环小窗启动器 |
-| `com.miui.securitycenter` 主进程 / `:remote` | 省电模式设置注入 / 自动省电后台规则 |
+| `com.miui.securitycenter` 主进程 / `:remote` | 省电模式设置注入 / 自动省电后台规则 / 控制充电（通过 `IMiCharge` 与 `UsbManager` 按阈值断充与物理拔线恢复） |
 | `com.miui.securitycenter:ui` | 选择左右原生侧边栏面板、隐藏原生触发条、侧边栏外滑收回 |
 | `com.android.calendar` / `com.miui.weather2` | 分别拦截日历 / 天气广告请求和可识别的广告卡片 |
 | `com.mi.health` | 跳过特定的强制 App 更新弹窗，保留手动检查更新 |
@@ -88,12 +88,13 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 | `com.miui.screenshot` / `:photo_editor` | 区域截屏和长截屏的系统编辑流 |
 | `com.mobiletools.systemhelper`、`com.miui.dmregservice`、`com.miui.analytics` | 仅关闭文档明确列出的统计采集/补传行为 |
 | `com.miui.guardprovider:ai` | 系统 AI 反诈的静默采集和检测上传开关 |
+| `com.miui.packageinstaller` | 跳过第三方 APK 安装风险检测与单次安装授权限制，保留应用信息与权限详情 |
 
 同一功能跨包时，`Feature.packages` 是 UI 分类和作用域同步的单一来源；需要多个包的功能应在每个相关分类显示同一个配置键。作用域同步只发起 LSPosed 授权请求，不静默替用户添加作用域。
 
 ## 版本与构建
 
-当前源码 `app/build.gradle` 标注：开发版 **0.3.4.1-dev / versionCode 44**，迁移包 **0.3.4.1-migration / versionCode 40**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
+当前源码 `app/build.gradle` 标注：开发版 **0.3.6-dev / versionCode 46**，迁移包 **0.3.6-migration / versionCode 41**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
 
 推荐使用 [BUILDING.md](BUILDING.md) 中的 `build.ps1`。它默认依次运行单元测试、Lint 和 assemble；若只需构建开发 APK，可直接运行 `:app:assembleDebug`。当前本机的 Gradle 8.9 位于项目外部工具目录，不能写死到共享工程；新环境可用 Wrapper 下载，或通过 `-GradleHome` 指定本机 Gradle 8.9。SDK、Gradle 缓存和调试密钥位于被忽略的 `.local/`。
 

@@ -9,6 +9,7 @@ com.android.stk
 com.miui.voiceassist
 com.miui.screenshot
 com.miui.guardprovider
+com.miui.packageinstaller
 com.mobiletools.systemhelper
 com.miui.dmregservice
 com.miui.analytics

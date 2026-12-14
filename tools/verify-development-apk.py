@@ -45,7 +45,8 @@ def main():
                          'feature/xiaoai/XiaoAiNativePersona', 'feature/xiaoai/XiaoAiMiuix', 'feature/xiaoai/XiaoAiAvatar',
                          'feature/xiaoai/XiaoAiPersonaPage', 'feature/xiaoai/XiaoAiQueryDisplay',
                          'feature/xiaoai/XiaoAiAvatarCropView', 'feature/xiaoai/XiaoAiAvatarCrop',
-                         'feature/screenshot/ScreenshotTileHook', 'feature/screenshot/ScreenshotAppHook'):
+                         'feature/screenshot/ScreenshotTileHook', 'feature/screenshot/ScreenshotAppHook',
+                         'feature/packageinstaller/PackageInstallerHook'):
             assert 'Lio/github/hypernova/' + required + ';' in declared, required
         assert 'Lio/github/hypernova/feature/notification/ChannelKey;' not in declared
         assert 'Lio/github/hypernova/feature/xiaoai/XiaoAiConfig$Agent;' not in declared, 'Retired local-agent feature bundled'

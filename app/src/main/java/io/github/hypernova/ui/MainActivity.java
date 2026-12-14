@@ -57,6 +57,8 @@ import io.github.hypernova.compat.DeviceProfile;
 import io.github.hypernova.config.Feature;
 import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
+import io.github.hypernova.feature.power.ChargeControlHook;
+import io.github.hypernova.feature.power.ChargeControlRule;
 import io.github.hypernova.feature.power.PowerSaveRule;
 import io.github.hypernova.feature.sidebar.CornerWheelModel;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
@@ -838,6 +840,7 @@ public final class MainActivity extends Activity {
             }
             if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options, scopeNote); }
             else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
+            else if (feature == Feature.CHARGE_CONTROL) { divider(options); chargeControlThresholdRow(options, scopeNote); }
             else if (feature == Feature.CORNER_WHEEL) { divider(options); cornerWheelSpeedRow(options, scopeNote); }
         }
         if (added) content.addView(options);
@@ -994,6 +997,12 @@ public final class MainActivity extends Activity {
     private LinearLayout featureRow(LinearLayout parent, Feature feature, String scopeNote) {
         return switchRow(parent, feature.title, feature.description, scopeNote, feature.key, editable(), enabled -> {
             if (enabled) app.requestScopes(feature.packages);
+            if (feature == Feature.CHARGE_CONTROL) {
+                notifyChargeControlChanged();
+                saved(enabled
+                    ? "已保存；首次开启请重启手机生效，已激活状态下关闭或调高阈值可立即生效。"
+                    : "已保存；若当前正处于断充状态，将立即恢复充电。");
+            }
         });
     }
     private LinearLayout switchRow(LinearLayout parent, String label, String description, String scopeNote, String key,
@@ -1043,6 +1052,17 @@ public final class MainActivity extends Activity {
             "未接通电源时，当电池电量严格低于该阈值自动打开普通省电模式。20%～80%，默认 20%；保存后重启手机生效。",
             scopeNote);
     }
+    private void chargeControlThresholdRow(LinearLayout parent, String scopeNote) {
+        seekBarRow(parent, ChargeControlRule.THRESHOLD_KEY,
+            ChargeControlRule.MIN_THRESHOLD, ChargeControlRule.MAX_THRESHOLD, 1, ChargeControlRule.DEFAULT_THRESHOLD,
+            ChargeControlRule::clampThreshold,
+            value -> String.format(Locale.ROOT, "断开阈值 · %d%%", value),
+            "连接充电器前低于该电量时，充至该百分比自动断开充电的阈值，50% 至 100%",
+            "仅当插线前电量严格低于该阈值时触发断充。50%～100%，步进 1%，默认 80%；断充期间调高至高于当前电量立即恢复充电。",
+            scopeNote,
+            "断开阈值已保存。",
+            this::notifyChargeControlChanged);
+    }
     private void cornerWheelSpeedRow(LinearLayout parent, String scopeNote) {
         seekBarRow(parent, CornerWheelModel.SPEED_KEY,
             CornerWheelModel.MIN_SPEED_TENTHS, CornerWheelModel.MAX_SPEED_TENTHS, 1, CornerWheelModel.DEFAULT_SPEED_TENTHS,
@@ -1055,6 +1075,12 @@ public final class MainActivity extends Activity {
     private void seekBarRow(LinearLayout parent, String key, int min, int max, int step, int defaultValue,
                             IntUnaryOperator clamp, IntFunction<String> titleFormat, String contentDescription,
                             String description, String scopeNote) {
+        seekBarRow(parent, key, min, max, step, defaultValue, clamp, titleFormat, contentDescription,
+            description, scopeNote, "触发阈值已保存，请重启手机生效。", null);
+    }
+    private void seekBarRow(LinearLayout parent, String key, int min, int max, int step, int defaultValue,
+                            IntUnaryOperator clamp, IntFunction<String> titleFormat, String contentDescription,
+                            String description, String scopeNote, String savedMessage, Runnable onSaved) {
         LinearLayout item = column(); item.setPadding(dp(20), dp(18), dp(20), dp(18)); parent.addView(item);
         int value = clamp.applyAsInt(preferences == null ? defaultValue : preferences.getInt(key, defaultValue));
         TextView label = text(titleFormat.apply(value), 17, ink, true); item.addView(label);
@@ -1079,10 +1105,18 @@ public final class MainActivity extends Activity {
             }
             private void save() {
                 if (!editable()) return;
-                if (commit(preferences.edit().putInt(key, min + slider.getProgress() * step))) saved("触发阈值已保存，请重启手机生效。");
+                if (commit(preferences.edit().putInt(key, min + slider.getProgress() * step))) {
+                    saved(savedMessage);
+                    if (onSaved != null) onSaved.run();
+                }
                 else saveFailed();
             }
         });
+    }
+    private void notifyChargeControlChanged() {
+        try {
+            sendBroadcast(new Intent(ChargeControlHook.ACTION_CONFIG_CHANGED).setPackage("com.miui.securitycenter"));
+        } catch (Throwable ignored) { }
     }
     private void addScopeNote(LinearLayout parent, String scopeNote, boolean withTopGap) {
         if (scopeNote == null) return;
