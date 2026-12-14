@@ -34,7 +34,7 @@ python tools/verify-targets.py --apks ./apks
 
 主要源码入口：
 
-- `ui/MainActivity.kt`、`ui/HypernovaScreen.kt`、`ui/NovaDynamicBackground.kt`、`ui/CornerFavoritesActivity.kt`：基于 Miuix Compose 的模块设置与收藏排序界面、包名分类、持续动态背景与共享配置写入。
+- `ui/MainActivity.java`、`ui/MiuixSwitch.java`、`ui/MiuixSlider.java`、`ui/ThemePage.java`、`ui/CornerFavoritesActivity.java`：轻量原生 View 界面、仿 Miuix 胶囊开关与滑条、首页与关于页持续动态背景、收藏应用排序与共享配置写入。
 - `hook/ModuleEntry.java`：作用域、配置读取和后台样本校验。
 - `compat/DeviceProfile.java`：构建标识、版本与文件哈希。
 - `feature/traffic/TrafficTileHook.java`：磁贴生命周期、查询和文案。
