@@ -38,6 +38,12 @@ public final class SidebarExpandButtonView extends View {
             this.fillPaint.setColor(tintColor);
         }
 
+        public void setTintColor(int tintColor) {
+            this.strokePaint.setColor(tintColor);
+            this.fillPaint.setColor(tintColor);
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
@@ -110,6 +116,7 @@ public final class SidebarExpandButtonView extends View {
     private ButtonIcon previousIcon = ButtonIcon.ALL_APPS;
     private float morphProgress = 1f;
     private boolean leftSide;
+    private boolean lightSurface;
     private ValueAnimator morphAnimator;
 
     public SidebarExpandButtonView(Context context) {
@@ -136,9 +143,31 @@ public final class SidebarExpandButtonView extends View {
         setContentDescription(SidebarAllAppsModel.buttonContentDescription(currentIcon));
     }
 
+    private int baseGlyphAlpha = 0xF5;
+
     public void setLeftSide(boolean leftSide) {
         if (this.leftSide != leftSide) {
             this.leftSide = leftSide;
+            invalidate();
+        }
+    }
+
+    public void setLightSurface(boolean lightSurface) {
+        if (this.lightSurface != lightSurface) {
+            this.lightSurface = lightSurface;
+            if (lightSurface) {
+                pillFillPaint.setColor(0x14000000);
+                pillStrokePaint.setColor(0x14000000);
+                glyphFillPaint.setColor(0xE0181A1F);
+                glyphStrokePaint.setColor(0xE0181A1F);
+                baseGlyphAlpha = 0xE0;
+            } else {
+                pillFillPaint.setColor(0x2BFFFFFF);
+                pillStrokePaint.setColor(0x26FFFFFF);
+                glyphFillPaint.setColor(0xF5FFFFFF);
+                glyphStrokePaint.setColor(0xF5FFFFFF);
+                baseGlyphAlpha = 0xF5;
+            }
             invalidate();
         }
     }
@@ -224,10 +253,9 @@ public final class SidebarExpandButtonView extends View {
             Canvas canvas, ButtonIcon icon, float cx, float cy, float scale, float alphaFactor) {
         canvas.save();
         canvas.scale(scale, scale, cx, cy);
-        int fillAlpha = Math.round(0xF5 * alphaFactor);
-        int strokeAlpha = Math.round(0xF5 * alphaFactor);
-        glyphFillPaint.setAlpha(fillAlpha);
-        glyphStrokePaint.setAlpha(strokeAlpha);
+        int alpha = Math.round(baseGlyphAlpha * alphaFactor);
+        glyphFillPaint.setAlpha(alpha);
+        glyphStrokePaint.setAlpha(alpha);
 
         switch (icon) {
             case ALL_APPS -> drawAllAppsGrid(canvas, cx, cy);

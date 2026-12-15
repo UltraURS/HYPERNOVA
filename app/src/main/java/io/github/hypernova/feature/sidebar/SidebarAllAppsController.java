@@ -12,6 +12,7 @@ import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -24,7 +25,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
-import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
@@ -39,7 +40,6 @@ import android.widget.TextView;
 import de.robv.android.xposed.XposedHelpers;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsCatalog.Snapshot;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.AppItem;
-import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.ButtonIcon;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.LayoutSections;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.Mode;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.ShortcutItem;
@@ -50,13 +50,62 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Manages the pinned bottom toggle button on TurboLayout, the cyclic state machine between
- * Toolbox / All-Apps / Pure-Sidebar, smooth spring/blur transitions, and the expanded 3-column UI.
+ * Manages the pinned bottom toggle button on TurboLayout, cyclic mode transitions between
+ * Toolbox / All-Apps / Pure-Sidebar, day/night & toolbox visual parity, smooth animations,
+ * and reliable landscape dock icon binding.
  */
 public final class SidebarAllAppsController {
+    private enum SurfaceKind {
+        NORMAL_DAY,
+        NORMAL_NIGHT,
+        TOOLBOX_VIDEO,
+        TOOLBOX_GAME
+    }
+
+    private static final class Palette {
+        final SurfaceKind kind;
+        final boolean lightSurface;
+        final int primaryText;
+        final int secondaryText;
+        final int dividerColor;
+        final int capsuleFill;
+        final int capsuleStroke;
+        final int hintText;
+        final int glyphTint;
+        final float textShadowRadius;
+        final int textShadowColor;
+
+        Palette(SurfaceKind kind) {
+            this.kind = kind;
+            this.lightSurface = kind == SurfaceKind.NORMAL_DAY;
+            if (this.lightSurface) {
+                this.primaryText = 0xE6181A1F;
+                this.secondaryText = 0x8C181A1F;
+                this.dividerColor = 0x1A000000;
+                this.capsuleFill = 0x12000000;
+                this.capsuleStroke = 0x16000000;
+                this.hintText = 0x76181A1F;
+                this.glyphTint = 0xCF181A1F;
+                this.textShadowRadius = 0f;
+                this.textShadowColor = 0;
+            } else {
+                this.primaryText = 0xF2FFFFFF;
+                this.secondaryText = 0x99FFFFFF;
+                this.dividerColor = 0x26FFFFFF;
+                this.capsuleFill = kind == SurfaceKind.TOOLBOX_VIDEO ? 0x1AFFFFFF : 0x20FFFFFF;
+                this.capsuleStroke = 0x1EFFFFFF;
+                this.hintText = 0x8CFFFFFF;
+                this.glyphTint = 0xF0FFFFFF;
+                this.textShadowRadius = 1.4f;
+                this.textShadowColor = 0x40000000;
+            }
+        }
+    }
+
     private static final String COLUMN_TAG = "hypernova_sidebar_column";
-    private static final PathInterpolator OPEN_INTERPOLATOR = new PathInterpolator(0.18f, 0.92f, 0.24f, 1.0f);
-    private static final PathInterpolator CLOSE_INTERPOLATOR = new PathInterpolator(0.32f, 0.00f, 0.68f, 1.0f);
+    private static final String ATTACH_LISTENER_TAG = "hypernova_dock_attach_guard";
+    private static final PathInterpolator OPEN_INTERPOLATOR = new PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f);
+    private static final PathInterpolator CLOSE_INTERPOLATOR = new PathInterpolator(0.32f, 0.00f, 0.68f, 1.00f);
 
     private static volatile boolean recommendedCollapsed;
     private static volatile boolean quickFunctionsCollapsed;
@@ -70,6 +119,7 @@ public final class SidebarAllAppsController {
     private View dockView;
     private View boxView;
     private View spaceView;
+    private View bottomDivider;
     private LinearLayout sidebarColumn;
     private SidebarExpandButtonView expandButton;
 
@@ -79,19 +129,24 @@ public final class SidebarAllAppsController {
     private boolean isLeftSide;
     private Mode currentMode = Mode.PURE_SIDEBAR;
     private boolean blurSupported;
+    private boolean shadowSupported;
+    private SurfaceKind currentSurfaceKind = SurfaceKind.NORMAL_NIGHT;
+    private Palette currentPalette = new Palette(SurfaceKind.NORMAL_NIGHT);
 
     private LinearLayout allAppsPanel;
+    private LinearLayout searchCapsule;
+    private VectorGlyphView searchGlyph;
+    private VectorGlyphView clearSearchBtn;
+    private FrameLayout editBtnWrap;
+    private VectorGlyphView editGlyph;
     private EditText searchInput;
-    private View clearSearchBtn;
     private ScrollView bodyScrollView;
     private LinearLayout sectionsContainer;
-    private LinearLayout recommendedBody;
-    private TextView recommendedChevron;
-    private LinearLayout quickBody;
-    private TextView quickChevron;
 
     private Snapshot renderedSnapshot;
     private String renderedQuery = "\u0000";
+    private SurfaceKind renderedSurfaceKind;
+    private ViewTreeObserver.OnPreDrawListener pendingEnterAnim;
 
     public SidebarAllAppsController(
             Context context, ClassLoader hostLoader, SidebarAllAppsCatalog catalog) {
@@ -99,6 +154,7 @@ public final class SidebarAllAppsController {
         this.hostLoader = hostLoader;
         this.catalog = catalog;
         this.blurSupported = queryHostBlurSupported();
+        this.shadowSupported = queryHostShadowSupported();
     }
 
     public void attachToTurboLayout(ViewGroup turbo) {
@@ -110,10 +166,13 @@ public final class SidebarAllAppsController {
         this.boxView = asView(callSafe(turbo, "getBoxView"));
         this.spaceView = findSpaceChild(turbo);
         this.isLeftSide = readTurboLeftFlag(turbo);
+        updateSurfacePalette(turbo);
 
         if (dock.getParent() instanceof LinearLayout parent && COLUMN_TAG.equals(parent.getTag())) {
             this.sidebarColumn = parent;
-            if (expandButton != null) expandButton.setLeftSide(isLeftSide);
+            applyColumnSurface(turbo, dock, parent);
+            syncButtonAppearance();
+            ensureDockPopulated(dock, true);
             return;
         }
 
@@ -122,18 +181,29 @@ public final class SidebarAllAppsController {
 
         float density = context.getResources().getDisplayMetrics().density;
         ViewGroup.LayoutParams origLp = dock.getLayoutParams();
-        int dockWidth = origLp != null && origLp.width > 0 ? origLp.width : Math.round(66f * density);
+        int dockWidth = origLp != null && origLp.width > 0 ? origLp.width : readHostDimenPx("dock_panel_width", 66f);
         int baseHeight = origLp != null && origLp.height > 0 ? origLp.height : Math.round(362f * density);
+        int screenW = context.getResources().getDisplayMetrics().widthPixels;
         int screenH = context.getResources().getDisplayMetrics().heightPixels;
-        int extraBtnH = Math.round(52f * density);
-        int maxColH = Math.max(baseHeight, Math.round(screenH * 0.86f));
-        int targetColH = Math.min(maxColH, baseHeight + extraBtnH);
+        boolean landscape = screenW > screenH;
+
+        int targetColH;
+        if (landscape) {
+            // In landscape, match U.b() directly so sidebarColumn aligns identically with VideoToolBox.
+            targetColH = baseHeight;
+        } else {
+            int extraBtnH = Math.round(50f * density);
+            int maxColH = Math.max(baseHeight, Math.round(screenH * 0.86f));
+            targetColH = Math.min(maxColH, baseHeight + extraBtnH);
+        }
 
         LinearLayout column = new LinearLayout(context);
         column.setTag(COLUMN_TAG);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.CENTER_HORIZONTAL);
-        transferPillAppearance(turbo, dock, column);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            column.setForceDarkAllowed(false);
+        }
 
         LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(dockWidth, targetColH);
         if (origLp instanceof ViewGroup.MarginLayoutParams mlp) {
@@ -148,26 +218,31 @@ public final class SidebarAllAppsController {
             dock.getPaddingLeft(),
             dock.getPaddingTop(),
             dock.getPaddingRight(),
-            Math.round(4f * density));
+            Math.round(3f * density));
         column.addView(dock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         View divider = new View(context);
-        divider.setBackgroundColor(0x28FFFFFF);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(Math.round(30f * density), 1);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(Math.round(28f * density), Math.max(1, Math.round(0.6f * density)));
         divLp.topMargin = Math.round(2f * density);
         divLp.bottomMargin = Math.round(2f * density);
         column.addView(divider, divLp);
+        this.bottomDivider = divider;
 
         SidebarExpandButtonView btn = new SidebarExpandButtonView(context);
-        btn.setLeftSide(isLeftSide);
         btn.setOnClickListener(v -> toggleNextMode());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, Math.round(47f * density));
+            ViewGroup.LayoutParams.MATCH_PARENT, Math.round(45f * density));
         column.addView(btn, btnLp);
+        this.expandButton = btn;
 
         turbo.addView(column, dockIndex, colLp);
         this.sidebarColumn = column;
-        this.expandButton = btn;
+        applyColumnSurface(turbo, dock, column);
+        syncButtonAppearance();
+
+        // Removing dock canceled pending Handler messages in newbox.e.onDetachedFromWindow(); re-trigger now.
+        attachDockPopulateGuard(dock);
+        ensureDockPopulated(dock, true);
     }
 
     public void onWindowCreated(Object jVar) {
@@ -176,16 +251,19 @@ public final class SidebarAllAppsController {
         this.windowRoot = asFrameLayout(callSafe(jVar, "z"));
         this.dockManager = callSafe(jVar, "o");
         this.blurSupported = queryHostBlurSupported();
+        this.shadowSupported = queryHostShadowSupported();
         Object leftRes = callSafe(jVar, "H");
         if (leftRes instanceof Boolean b) this.isLeftSide = b;
 
         if (turboLayout != null) {
             this.boxView = asView(callSafe(turboLayout, "getBoxView"));
             this.spaceView = findSpaceChild(turboLayout);
+            updateSurfacePalette(turboLayout);
+            if (sidebarColumn != null && dockView != null) {
+                applyColumnSurface(turboLayout, dockView, sidebarColumn);
+            }
         }
-        if (expandButton != null) {
-            expandButton.setLeftSide(isLeftSide);
-        }
+        syncButtonAppearance();
 
         boolean hasToolbox = boxView != null;
         this.currentMode = SidebarAllAppsModel.initialMode(hasToolbox);
@@ -200,9 +278,12 @@ public final class SidebarAllAppsController {
         if (expandButton != null) {
             expandButton.setIconState(SidebarAllAppsModel.buttonIconFor(currentMode, hasToolbox), false);
         }
+
+        cancelPendingEnterAnim();
         if (allAppsPanel != null) {
             allAppsPanel.animate().cancel();
             allAppsPanel.setVisibility(View.GONE);
+            resetViewTransform(allAppsPanel);
             if (allAppsPanel.getParent() != windowRoot && allAppsPanel.getParent() instanceof ViewGroup oldParent) {
                 oldParent.removeView(allAppsPanel);
             }
@@ -212,8 +293,15 @@ public final class SidebarAllAppsController {
         }
         restoreWindowNotFocusable();
 
+        if (dockView != null) {
+            ensureDockPopulated(dockView, false);
+        }
+
+        // Pre-warm catalog and view hierarchy before the user taps "全部应用" so open animation never stalls.
         catalog.loadAsync(true, snapshot -> {
-            if (currentMode == Mode.ALL_APPS && allAppsPanel != null && allAppsPanel.getVisibility() == View.VISIBLE) {
+            ensureAllAppsPanelAttached();
+            if (allAppsPanel != null) {
+                applyPanelSurfaceStyle(allAppsPanel);
                 renderSections(snapshot, currentQuery());
             }
         });
@@ -223,14 +311,15 @@ public final class SidebarAllAppsController {
         if (sidebarColumn != null && radius > 0f) {
             applyRoundedOutline(sidebarColumn, radius);
         }
-        if (dockView != null && dockView.getClipToOutline()) {
-            dockView.setClipToOutline(false);
+        if (dockView != null) {
+            if (dockView.getClipToOutline()) dockView.setClipToOutline(false);
+            if (dockView.getOutlineProvider() != null) dockView.setOutlineProvider(null);
         }
     }
 
     public void onWindowDismissing(boolean animated) {
+        cancelPendingEnterAnim();
         hideKeyboardAndClearFocus();
-        restoreWindowNotFocusable();
         if (searchInput != null && !TextUtils.isEmpty(searchInput.getText())) {
             searchInput.setText("");
         }
@@ -241,19 +330,56 @@ public final class SidebarAllAppsController {
                 float density = context.getResources().getDisplayMetrics().density;
                 allAppsPanel.animate()
                     .alpha(0f)
-                    .scaleX(0.86f)
-                    .scaleY(0.88f)
-                    .translationX(dir * 16f * density)
-                    .setDuration(140L)
+                    .scaleX(0.80f)
+                    .scaleY(0.84f)
+                    .translationX(dir * 22f * density)
+                    .translationY(8f * density)
+                    .setDuration(150L)
                     .setInterpolator(CLOSE_INTERPOLATOR)
                     .withEndAction(() -> {
-                        if (allAppsPanel != null) allAppsPanel.setVisibility(View.GONE);
+                        if (allAppsPanel != null) {
+                            allAppsPanel.setVisibility(View.GONE);
+                            resetViewTransform(allAppsPanel);
+                        }
                     })
                     .start();
             } else {
                 allAppsPanel.setVisibility(View.GONE);
                 resetViewTransform(allAppsPanel);
             }
+        }
+    }
+
+    private void attachDockPopulateGuard(View dock) {
+        if (ATTACH_LISTENER_TAG.equals(dock.getTag())) return;
+        dock.setTag(ATTACH_LISTENER_TAG);
+        dock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.post(() -> ensureDockPopulated(v, false));
+                v.postDelayed(() -> ensureDockPopulated(v, false), 100L);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) { }
+        });
+    }
+
+    private void ensureDockPopulated(View dock, boolean forceReloadNow) {
+        if (dock == null) return;
+        try {
+            Object rawItems = XposedHelpers.getObjectField(dock, "x");
+            boolean itemsEmpty = !(rawItems instanceof List<?> list) || list.isEmpty();
+            if (forceReloadNow || itemsEmpty) {
+                XposedHelpers.callMethod(dock, "p0");
+            } else if (dock instanceof ViewGroup vg && vg.getChildCount() == 0) {
+                Object adapter = XposedHelpers.getObjectField(dock, "w");
+                if (adapter != null) {
+                    XposedHelpers.callMethod(adapter, "notifyDataSetChanged");
+                    dock.requestLayout();
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -284,10 +410,10 @@ public final class SidebarAllAppsController {
             boxView.animate().cancel();
             boxView.animate()
                 .alpha(0f)
-                .scaleX(0.90f)
+                .scaleX(0.88f)
                 .scaleY(0.90f)
-                .translationX(dir * 12f * density)
-                .setDuration(165L)
+                .translationX(dir * 16f * density)
+                .setDuration(180L)
                 .setInterpolator(CLOSE_INTERPOLATOR)
                 .withEndAction(() -> {
                     if (currentMode != Mode.TOOLBOX && boxView != null) {
@@ -301,42 +427,84 @@ public final class SidebarAllAppsController {
 
         ensureAllAppsPanelAttached();
         if (allAppsPanel == null) return;
-        positionAllAppsPanel();
+        updateSurfacePalette(turboLayout);
+        applyPanelSurfaceStyle(allAppsPanel);
+        int[] targetSize = positionAllAppsPanel();
 
         Snapshot snapshot = catalog.latestSnapshot();
         if (snapshot != null) {
             renderSections(snapshot, currentQuery());
+        } else {
+            catalog.loadAsync(true, refreshed -> {
+                if (currentMode == Mode.ALL_APPS) {
+                    renderSections(refreshed, currentQuery());
+                }
+            });
         }
-        catalog.loadAsync(true, refreshed -> {
-            if (currentMode == Mode.ALL_APPS) {
-                renderSections(refreshed, currentQuery());
-            }
-        });
 
+        startPanelEnterAnimation(targetSize[0], targetSize[1], dir, density);
+    }
+
+    private void startPanelEnterAnimation(int targetW, int targetH, float dir, float density) {
+        cancelPendingEnterAnim();
         allAppsPanel.animate().cancel();
-        ViewGroup.LayoutParams lp = allAppsPanel.getLayoutParams();
-        float panelW = lp != null && lp.width > 0 ? lp.width : 246f * density;
-        float panelH = lp != null && lp.height > 0 ? lp.height : 410f * density;
         allAppsPanel.setVisibility(View.VISIBLE);
-        allAppsPanel.setPivotX(isLeftSide ? 0f : panelW);
-        allAppsPanel.setPivotY(panelH * 0.86f);
         allAppsPanel.setAlpha(0f);
-        allAppsPanel.setScaleX(0.84f);
-        allAppsPanel.setScaleY(0.86f);
-        allAppsPanel.setTranslationX(dir * 18f * density);
-        allAppsPanel.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationX(0f)
-            .setDuration(240L)
-            .setInterpolator(OPEN_INTERPOLATOR)
-            .start();
+        allAppsPanel.setScaleX(0.78f);
+        allAppsPanel.setScaleY(0.82f);
+        allAppsPanel.setTranslationX(dir * 26f * density);
+        allAppsPanel.setTranslationY(10f * density);
+        allAppsPanel.setPivotX(isLeftSide ? 0f : targetW);
+        allAppsPanel.setPivotY(targetH * 0.85f);
+
+        ViewTreeObserver vto = allAppsPanel.getViewTreeObserver();
+        ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (pendingEnterAnim != this) return true;
+                pendingEnterAnim = null;
+                ViewTreeObserver currentVto = allAppsPanel.getViewTreeObserver();
+                if (currentVto.isAlive()) {
+                    currentVto.removeOnPreDrawListener(this);
+                }
+                if (currentMode != Mode.ALL_APPS || allAppsPanel.getVisibility() != View.VISIBLE) {
+                    return true;
+                }
+                float w = allAppsPanel.getWidth() > 0 ? allAppsPanel.getWidth() : targetW;
+                float h = allAppsPanel.getHeight() > 0 ? allAppsPanel.getHeight() : targetH;
+                allAppsPanel.setPivotX(isLeftSide ? 0f : w);
+                allAppsPanel.setPivotY(h * 0.85f);
+                allAppsPanel.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationX(0f)
+                    .translationY(0f)
+                    .setDuration(280L)
+                    .setInterpolator(OPEN_INTERPOLATOR)
+                    .start();
+                return true;
+            }
+        };
+        pendingEnterAnim = listener;
+        if (vto.isAlive()) {
+            vto.addOnPreDrawListener(listener);
+        }
+        allAppsPanel.invalidate();
+    }
+
+    private void cancelPendingEnterAnim() {
+        if (pendingEnterAnim != null && allAppsPanel != null) {
+            ViewTreeObserver vto = allAppsPanel.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnPreDrawListener(pendingEnterAnim);
+            }
+            pendingEnterAnim = null;
+        }
     }
 
     private void transitionToPureSidebar() {
         hideKeyboardAndClearFocus();
-        restoreWindowNotFocusable();
         if (boxView != null && boxView.getVisibility() == View.VISIBLE) {
             boxView.setVisibility(View.INVISIBLE);
             resetViewTransform(boxView);
@@ -347,7 +515,6 @@ public final class SidebarAllAppsController {
 
     private void transitionToToolbox() {
         hideKeyboardAndClearFocus();
-        restoreWindowNotFocusable();
         animateAllAppsOut();
 
         if (boxView == null) return;
@@ -357,30 +524,38 @@ public final class SidebarAllAppsController {
         boxView.animate().cancel();
         boxView.setVisibility(View.VISIBLE);
         boxView.setAlpha(0f);
-        boxView.setScaleX(0.90f);
-        boxView.setScaleY(0.90f);
-        boxView.setTranslationX(dir * 12f * density);
+        boxView.setScaleX(0.86f);
+        boxView.setScaleY(0.88f);
+        boxView.setTranslationX(dir * 20f * density);
         boxView.animate()
             .alpha(1f)
             .scaleX(1f)
             .scaleY(1f)
             .translationX(0f)
-            .setDuration(220L)
+            .setDuration(250L)
             .setInterpolator(OPEN_INTERPOLATOR)
             .start();
     }
 
     private void animateAllAppsOut() {
+        cancelPendingEnterAnim();
         if (allAppsPanel == null || allAppsPanel.getVisibility() != View.VISIBLE) return;
         float density = context.getResources().getDisplayMetrics().density;
         float dir = isLeftSide ? -1f : 1f;
+        int w = allAppsPanel.getWidth();
+        int h = allAppsPanel.getHeight();
+        if (w > 0 && h > 0) {
+            allAppsPanel.setPivotX(isLeftSide ? 0f : w);
+            allAppsPanel.setPivotY(h * 0.85f);
+        }
         allAppsPanel.animate().cancel();
         allAppsPanel.animate()
             .alpha(0f)
-            .scaleX(0.86f)
-            .scaleY(0.88f)
-            .translationX(dir * 16f * density)
-            .setDuration(180L)
+            .scaleX(0.78f)
+            .scaleY(0.82f)
+            .translationX(dir * 24f * density)
+            .translationY(8f * density)
+            .setDuration(200L)
             .setInterpolator(CLOSE_INTERPOLATOR)
             .withEndAction(() -> {
                 if (currentMode != Mode.ALL_APPS && allAppsPanel != null) {
@@ -396,7 +571,6 @@ public final class SidebarAllAppsController {
         if (allAppsPanel == null) {
             allAppsPanel = buildAllAppsPanel();
         }
-        applyPanelSurfaceStyle(allAppsPanel);
         if (allAppsPanel.getParent() != windowRoot) {
             if (allAppsPanel.getParent() instanceof ViewGroup oldParent) {
                 oldParent.removeView(allAppsPanel);
@@ -405,9 +579,11 @@ public final class SidebarAllAppsController {
         }
     }
 
-    private void positionAllAppsPanel() {
-        if (windowRoot == null || allAppsPanel == null || sidebarColumn == null) return;
+    private int[] positionAllAppsPanel() {
         float density = context.getResources().getDisplayMetrics().density;
+        if (windowRoot == null || allAppsPanel == null || sidebarColumn == null) {
+            return new int[] { readHostDimenPx("vtb_pannel_width", 226f), Math.round(362f * density) };
+        }
         int rootW = windowRoot.getWidth() > 0
             ? windowRoot.getWidth() : context.getResources().getDisplayMetrics().widthPixels;
         int rootH = windowRoot.getHeight() > 0
@@ -419,26 +595,30 @@ public final class SidebarAllAppsController {
         windowRoot.getLocationInWindow(rootLoc);
         sidebarColumn.getLocationInWindow(colLoc);
 
-        int colW = sidebarColumn.getWidth() > 0 ? sidebarColumn.getWidth() : Math.round(66f * density);
+        int colW = sidebarColumn.getWidth() > 0 ? sidebarColumn.getWidth() : readHostDimenPx("dock_panel_width", 66f);
         int colH = sidebarColumn.getHeight() > 0 ? sidebarColumn.getHeight() : Math.round(380f * density);
         int colLeft = colLoc[0] - rootLoc[0];
         int colTop = colLoc[1] - rootLoc[1];
         if (colLeft <= 0 && !isLeftSide) {
             colLeft = rootW - colW - Math.round(12f * density);
-            colTop = Math.max(Math.round(48f * density), (rootH - colH) / 2);
+            colTop = Math.max(Math.round(16f * density), (rootH - colH) / 2);
         }
         int colRight = colLeft + colW;
 
-        int edgeMargin = Math.round((landscape ? 16f : 12f) * density);
-        int gap = Math.round(10f * density);
+        // Match VideoToolBox exact panel width (vtb_pannel_width = 226dp) & synced height.
+        int edgeMargin = Math.round((landscape ? 12f : 12f) * density);
+        int gap = readHostDimenPx("game_toolbox_interval", 12f);
         int availableW = isLeftSide ? (rootW - colRight - gap - edgeMargin) : (colLeft - gap - edgeMargin);
-        int preferredW = Math.round((landscape ? 256f : 246f) * density);
+        int vtbWidth = readHostDimenPx("vtb_pannel_width", 226f);
+        int toolboxW = readToolboxWidth();
+        int preferredW = currentSurfaceKind == SurfaceKind.TOOLBOX_GAME && toolboxW > 0 ? toolboxW : vtbWidth;
         int panelW = Math.min(preferredW, Math.max(Math.round(180f * density), availableW));
 
-        int safeTop = Math.round((landscape ? 14f : 38f) * density);
-        int safeBot = Math.round((landscape ? 14f : 28f) * density);
+        int safeTop = Math.round((landscape ? 6f : 32f) * density);
+        int safeBot = Math.round((landscape ? 6f : 24f) * density);
         int maxH = Math.max(Math.round(220f * density), rootH - safeTop - safeBot);
-        int preferredH = landscape ? Math.max(colH, Math.round(320f * density)) : Math.max(colH, Math.round(414f * density));
+        int toolboxH = readToolboxHeight();
+        int preferredH = toolboxH > 0 ? Math.max(colH, toolboxH) : colH;
         int panelH = Math.min(maxH, preferredH);
 
         int panelLeft = isLeftSide
@@ -455,6 +635,23 @@ public final class SidebarAllAppsController {
         lp.leftMargin = panelLeft;
         lp.topMargin = panelTop;
         allAppsPanel.setLayoutParams(lp);
+        return new int[] { panelW, panelH };
+    }
+
+    private int readToolboxWidth() {
+        if (boxView == null) return 0;
+        if (boxView instanceof ViewGroup bg && bg.getChildCount() > 0 && bg.getChildAt(0).getWidth() > 0) {
+            return bg.getChildAt(0).getWidth();
+        }
+        return boxView.getWidth();
+    }
+
+    private int readToolboxHeight() {
+        if (boxView == null) return 0;
+        if (boxView instanceof ViewGroup bg && bg.getChildCount() > 0 && bg.getChildAt(0).getHeight() > 0) {
+            return bg.getChildAt(0).getHeight();
+        }
+        return boxView.getHeight();
     }
 
     private LinearLayout buildAllAppsPanel() {
@@ -463,48 +660,44 @@ public final class SidebarAllAppsController {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setClickable(true);
         panel.setFocusable(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            panel.setForceDarkAllowed(false);
+        }
         panel.setPadding(
-            Math.round(12f * density),
-            Math.round(12f * density),
-            Math.round(12f * density),
-            Math.round(10f * density));
+            Math.round(10f * density),
+            Math.round(10f * density),
+            Math.round(10f * density),
+            Math.round(8f * density));
 
-        // Top row: Search capsule + Edit button (matches Fig 2).
+        // Top row: compact Search capsule + Edit button scaled cleanly for 226dp width.
         LinearLayout topBar = new LinearLayout(context);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, Math.round(38f * density));
-        topLp.bottomMargin = Math.round(10f * density);
+            ViewGroup.LayoutParams.MATCH_PARENT, Math.round(32f * density));
+        topLp.bottomMargin = Math.round(8f * density);
 
-        LinearLayout searchCapsule = new LinearLayout(context);
-        searchCapsule.setOrientation(LinearLayout.HORIZONTAL);
-        searchCapsule.setGravity(Gravity.CENTER_VERTICAL);
-        searchCapsule.setPadding(
-            Math.round(11f * density), 0, Math.round(8f * density), 0);
-        GradientDrawable searchBg = new GradientDrawable();
-        searchBg.setShape(GradientDrawable.RECTANGLE);
-        searchBg.setCornerRadius(19f * density);
-        searchBg.setColor(0x28000000);
-        searchBg.setStroke(Math.max(1, Math.round(0.6f * density)), 0x26FFFFFF);
-        searchCapsule.setBackground(searchBg);
+        LinearLayout searchCap = new LinearLayout(context);
+        searchCap.setOrientation(LinearLayout.HORIZONTAL);
+        searchCap.setGravity(Gravity.CENTER_VERTICAL);
+        searchCap.setPadding(
+            Math.round(9f * density), 0, Math.round(7f * density), 0);
+        this.searchCapsule = searchCap;
 
-        VectorGlyphView searchIcon = new VectorGlyphView(context, Kind.SEARCH, 0xD8FFFFFF);
+        VectorGlyphView searchIcon = new VectorGlyphView(context, Kind.SEARCH, currentPalette.glyphTint);
         LinearLayout.LayoutParams searchIconLp = new LinearLayout.LayoutParams(
-            Math.round(15f * density), Math.round(15f * density));
-        searchIconLp.rightMargin = Math.round(7f * density);
-        searchCapsule.addView(searchIcon, searchIconLp);
+            Math.round(13.5f * density), Math.round(13.5f * density));
+        searchIconLp.rightMargin = Math.round(6f * density);
+        searchCap.addView(searchIcon, searchIconLp);
+        this.searchGlyph = searchIcon;
 
         EditText edit = new EditText(context);
         edit.setBackground(null);
         edit.setHint("搜索应用");
-        edit.setHintTextColor(0xA8FFFFFF);
-        edit.setTextColor(0xF5FFFFFF);
-        edit.setTextSize(13.5f);
+        edit.setTextSize(12.5f);
         edit.setSingleLine(true);
         edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         edit.setPadding(0, 0, 0, 0);
-        edit.setShadowLayer(1.6f * density, 0f, 0.7f * density, 0x45000000);
         edit.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) enableWindowImeFocus(v);
         });
@@ -538,47 +731,45 @@ public final class SidebarAllAppsController {
         });
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
-        searchCapsule.addView(edit, editLp);
+        searchCap.addView(edit, editLp);
         this.searchInput = edit;
 
-        VectorGlyphView clearBtn = new VectorGlyphView(context, Kind.CLEAR, 0xCCFFFFFF);
+        VectorGlyphView clearBtn = new VectorGlyphView(context, Kind.CLEAR, currentPalette.glyphTint);
         clearBtn.setVisibility(View.GONE);
-        clearBtn.setPadding(Math.round(4f * density), Math.round(4f * density), Math.round(4f * density), Math.round(4f * density));
+        clearBtn.setPadding(
+            Math.round(3f * density), Math.round(3f * density), Math.round(3f * density), Math.round(3f * density));
         clearBtn.setOnClickListener(v -> {
             edit.setText("");
             hideKeyboardAndClearFocus();
         });
         LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
-            Math.round(20f * density), Math.round(20f * density));
-        searchCapsule.addView(clearBtn, clearLp);
+            Math.round(16f * density), Math.round(16f * density));
+        searchCap.addView(clearBtn, clearLp);
         this.clearSearchBtn = clearBtn;
 
         LinearLayout.LayoutParams capsuleLp = new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
-        topBar.addView(searchCapsule, capsuleLp);
+        topBar.addView(searchCap, capsuleLp);
 
-        FrameLayout editBtnWrap = new FrameLayout(context);
-        editBtnWrap.setContentDescription("编辑常用小窗应用");
-        GradientDrawable editBg = new GradientDrawable();
-        editBg.setShape(GradientDrawable.OVAL);
-        editBg.setColor(0x28000000);
-        editBg.setStroke(Math.max(1, Math.round(0.6f * density)), 0x26FFFFFF);
-        editBtnWrap.setBackground(editBg);
-        VectorGlyphView editGlyph = new VectorGlyphView(context, Kind.EDIT, 0xECFFFFFF);
+        FrameLayout editWrap = new FrameLayout(context);
+        editWrap.setContentDescription("编辑常用小窗应用");
+        VectorGlyphView editIcon = new VectorGlyphView(context, Kind.EDIT, currentPalette.glyphTint);
         FrameLayout.LayoutParams glyphLp = new FrameLayout.LayoutParams(
-            Math.round(16f * density), Math.round(16f * density), Gravity.CENTER);
-        editBtnWrap.addView(editGlyph, glyphLp);
-        editBtnWrap.setOnTouchListener(scaleTouchListener());
-        editBtnWrap.setOnClickListener(v -> {
+            Math.round(14f * density), Math.round(14f * density), Gravity.CENTER);
+        editWrap.addView(editIcon, glyphLp);
+        editWrap.setOnTouchListener(scaleTouchListener());
+        editWrap.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             if (catalog.openEditActivity(context)) {
                 dismissHostSidebar();
             }
         });
         LinearLayout.LayoutParams editBtnLp = new LinearLayout.LayoutParams(
-            Math.round(36f * density), Math.round(36f * density));
-        editBtnLp.leftMargin = Math.round(8f * density);
-        topBar.addView(editBtnWrap, editBtnLp);
+            Math.round(32f * density), Math.round(32f * density));
+        editBtnLp.leftMargin = Math.round(6f * density);
+        topBar.addView(editWrap, editBtnLp);
+        this.editBtnWrap = editWrap;
+        this.editGlyph = editIcon;
 
         panel.addView(topBar, topLp);
 
@@ -606,27 +797,28 @@ public final class SidebarAllAppsController {
     private void renderSections(Snapshot snapshot, String query) {
         if (snapshot == null || sectionsContainer == null) return;
         String safeQuery = query != null ? query : "";
-        if (snapshot == renderedSnapshot && safeQuery.equals(renderedQuery)) return;
+        if (snapshot == renderedSnapshot
+                && safeQuery.equals(renderedQuery)
+                && renderedSurfaceKind == currentSurfaceKind) {
+            return;
+        }
         renderedSnapshot = snapshot;
         renderedQuery = safeQuery;
+        renderedSurfaceKind = currentSurfaceKind;
 
         LayoutSections sections = SidebarAllAppsModel.buildSections(
             snapshot.apps, snapshot.recentOrder, snapshot.shortcuts, snapshot.pinnedSet, safeQuery);
         sectionsContainer.removeAllViews();
-        recommendedBody = null;
-        recommendedChevron = null;
-        quickBody = null;
-        quickChevron = null;
 
         float density = context.getResources().getDisplayMetrics().density;
         if (sections.isEmpty()) {
             TextView empty = new TextView(context);
             empty.setText(sections.searching ? "未找到匹配的应用或快捷功能" : "暂无更多小窗应用");
-            empty.setTextColor(0xC0FFFFFF);
-            empty.setTextSize(13f);
+            empty.setTextColor(currentPalette.secondaryText);
+            empty.setTextSize(12f);
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0, Math.round(32f * density), 0, Math.round(32f * density));
-            empty.setShadowLayer(1.5f * density, 0f, 0.7f * density, 0x45000000);
+            empty.setPadding(0, Math.round(28f * density), 0, Math.round(28f * density));
+            applyLabelShadow(empty, density);
             sectionsContainer.addView(empty);
             return;
         }
@@ -650,15 +842,14 @@ public final class SidebarAllAppsController {
         }
 
         if (!sections.allApps.isEmpty()) {
-            TextView allHeader = buildSectionHeaderLabel(sections.searching ? "匹配应用" : "全部小窗应用", null, false);
+            TextView allHeader = buildSectionHeaderLabel(sections.searching ? "匹配应用" : "全部小窗应用", false);
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             if (sectionsContainer.getChildCount() > 0) hLp.topMargin = Math.round(4f * density);
-            hLp.bottomMargin = Math.round(6f * density);
+            hLp.bottomMargin = Math.round(5f * density);
             sectionsContainer.addView(allHeader, hLp);
 
-            LinearLayout grid = buildAppGrid(sections.allApps);
-            sectionsContainer.addView(grid);
+            sectionsContainer.addView(buildAppGrid(sections.allApps));
         }
     }
 
@@ -675,12 +866,10 @@ public final class SidebarAllAppsController {
         float density = context.getResources().getDisplayMetrics().density;
         LinearLayout body = buildAppGrid(apps);
         body.setClipChildren(true);
-        if (initiallyCollapsed) {
-            body.setVisibility(View.GONE);
-        }
+        if (initiallyCollapsed) body.setVisibility(View.GONE);
 
         TextView[] chevronHolder = new TextView[1];
-        View header = buildCollapsibleHeader(title, apps.size(), initiallyCollapsed, chevronHolder, () -> {
+        View header = buildCollapsibleHeader(title, initiallyCollapsed, chevronHolder, () -> {
             if (!allowCollapse) return;
             boolean nextCollapsed = body.getVisibility() == View.VISIBLE;
             listener.onToggled(nextCollapsed);
@@ -689,11 +878,9 @@ public final class SidebarAllAppsController {
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (sectionsContainer.getChildCount() > 0) hLp.topMargin = Math.round(4f * density);
-        hLp.bottomMargin = Math.round(6f * density);
+        hLp.bottomMargin = Math.round(5f * density);
         sectionsContainer.addView(header, hLp);
         sectionsContainer.addView(body);
-        this.recommendedBody = body;
-        this.recommendedChevron = chevronHolder[0];
     }
 
     private void buildCollapsibleShortcutSection(
@@ -705,68 +892,64 @@ public final class SidebarAllAppsController {
         float density = context.getResources().getDisplayMetrics().density;
         LinearLayout body = buildShortcutGrid(items);
         body.setClipChildren(true);
-        if (initiallyCollapsed) {
-            body.setVisibility(View.GONE);
-        }
+        if (initiallyCollapsed) body.setVisibility(View.GONE);
 
         TextView[] chevronHolder = new TextView[1];
         View header = allowCollapse
-            ? buildCollapsibleHeader(title, items.size(), initiallyCollapsed, chevronHolder, () -> {
+            ? buildCollapsibleHeader(title, initiallyCollapsed, chevronHolder, () -> {
                 boolean nextCollapsed = body.getVisibility() == View.VISIBLE;
                 listener.onToggled(nextCollapsed);
                 animateSectionCollapse(body, chevronHolder[0], nextCollapsed);
             })
-            : buildSectionHeaderLabel(title, null, false);
+            : buildSectionHeaderLabel(title, false);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (sectionsContainer.getChildCount() > 0) hLp.topMargin = Math.round(4f * density);
-        hLp.bottomMargin = Math.round(6f * density);
+        hLp.bottomMargin = Math.round(5f * density);
         sectionsContainer.addView(header, hLp);
         sectionsContainer.addView(body);
-        this.quickBody = body;
-        this.quickChevron = chevronHolder[0];
     }
 
     private View buildCollapsibleHeader(
-            String title, int count, boolean collapsed, TextView[] chevronOut, Runnable onToggle) {
+            String title, boolean collapsed, TextView[] chevronOut, Runnable onToggle) {
         float density = context.getResources().getDisplayMetrics().density;
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(
-            Math.round(4f * density),
             Math.round(3f * density),
-            Math.round(4f * density),
-            Math.round(3f * density));
+            Math.round(2f * density),
+            Math.round(3f * density),
+            Math.round(2f * density));
         row.setOnClickListener(v -> onToggle.run());
 
-        TextView titleView = buildSectionHeaderLabel(title, count + "项", true);
+        TextView titleView = buildSectionHeaderLabel(title, true);
         row.addView(titleView, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
         TextView chevron = new TextView(context);
         chevron.setText("⌄");
-        chevron.setTextColor(0xC0FFFFFF);
-        chevron.setTextSize(14f);
+        chevron.setTextColor(currentPalette.secondaryText);
+        chevron.setTextSize(13f);
         chevron.setGravity(Gravity.CENTER);
         chevron.setRotation(collapsed ? -90f : 0f);
-        chevron.setShadowLayer(1.5f * density, 0f, 0.7f * density, 0x45000000);
+        applyLabelShadow(chevron, density);
         row.addView(chevron, new LinearLayout.LayoutParams(
-            Math.round(20f * density), Math.round(20f * density)));
+            Math.round(18f * density), Math.round(18f * density)));
         chevronOut[0] = chevron;
         return row;
     }
 
-    private TextView buildSectionHeaderLabel(String title, String suffix, boolean insideRow) {
+    private TextView buildSectionHeaderLabel(String title, boolean insideRow) {
         float density = context.getResources().getDisplayMetrics().density;
         TextView tv = new TextView(context);
-        tv.setText(suffix != null ? title + " · " + suffix : title);
-        tv.setTextColor(0xDCFFFFFF);
-        tv.setTextSize(12.5f);
+        tv.setText(title);
+        tv.setTextColor(currentPalette.secondaryText);
+        tv.setTextSize(11.5f);
         tv.setTypeface(Typeface.create(Typeface.DEFAULT, 500, false));
-        tv.setShadowLayer(1.6f * density, 0f, 0.7f * density, 0x4C000000);
+        applyLabelShadow(tv, density);
         if (!insideRow) {
-            tv.setPadding(Math.round(4f * density), 0, Math.round(4f * density), 0);
+            tv.setPadding(Math.round(3f * density), 0, Math.round(3f * density), 0);
         }
         return tv;
     }
@@ -780,7 +963,7 @@ public final class SidebarAllAppsController {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rowLp.bottomMargin = Math.round(8f * density);
+            rowLp.bottomMargin = Math.round(7f * density);
             for (int col = 0; col < 3; col++) {
                 int idx = i + col;
                 View cell = idx < apps.size() ? buildAppCell(apps.get(idx)) : new View(context);
@@ -801,7 +984,7 @@ public final class SidebarAllAppsController {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rowLp.bottomMargin = Math.round(8f * density);
+            rowLp.bottomMargin = Math.round(7f * density);
             for (int col = 0; col < 3; col++) {
                 int idx = i + col;
                 View cell = idx < items.size() ? buildShortcutCell(items.get(idx)) : new View(context);
@@ -819,7 +1002,7 @@ public final class SidebarAllAppsController {
         ImageView iconView = createGridIconView(density);
         catalog.loadAppIconAsync(item, iconView);
         TextView labelView = createGridLabelView(item.label, density);
-        cell.addView(iconView, createGridIconLp(density));
+        cell.addView(iconView, createGridIconLp());
         cell.addView(labelView, createGridLabelLp(density));
         cell.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -836,7 +1019,7 @@ public final class SidebarAllAppsController {
         ImageView iconView = createGridIconView(density);
         catalog.bindShortcutIcon(item, iconView, 0xFF3E4450);
         TextView labelView = createGridLabelView(item.title, density);
-        cell.addView(iconView, createGridIconLp(density));
+        cell.addView(iconView, createGridIconLp());
         cell.addView(labelView, createGridLabelLp(density));
         cell.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -853,10 +1036,10 @@ public final class SidebarAllAppsController {
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(
-            Math.round(3f * density),
-            Math.round(3f * density),
-            Math.round(3f * density),
-            Math.round(3f * density));
+            Math.round(2f * density),
+            Math.round(2f * density),
+            Math.round(2f * density),
+            Math.round(2f * density));
         cell.setOnTouchListener(scaleTouchListener());
         return cell;
     }
@@ -864,32 +1047,42 @@ public final class SidebarAllAppsController {
     private ImageView createGridIconView(float density) {
         ImageView iv = new ImageView(context);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        applyRoundedOutline(iv, 12f * density);
+        applyRoundedOutline(iv, 10f * density);
         return iv;
     }
 
-    private LinearLayout.LayoutParams createGridIconLp(float density) {
-        int iconSz = Math.round(46f * density);
+    private LinearLayout.LayoutParams createGridIconLp() {
+        // Match native sidebar dock icon edge (dock_item_edge = 40dp).
+        int iconSz = readHostDimenPx("dock_item_edge", 40f);
         return new LinearLayout.LayoutParams(iconSz, iconSz);
     }
 
     private TextView createGridLabelView(String text, float density) {
         TextView tv = new TextView(context);
         tv.setText(text);
-        tv.setTextColor(0xF0FFFFFF);
-        tv.setTextSize(11f);
+        tv.setTextColor(currentPalette.primaryText);
+        tv.setTextSize(10.5f);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setGravity(Gravity.CENTER);
-        tv.setShadowLayer(1.8f * density, 0f, 0.8f * density, 0x55000000);
+        applyLabelShadow(tv, density);
         return tv;
     }
 
     private LinearLayout.LayoutParams createGridLabelLp(float density) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Math.round(5f * density);
+        lp.topMargin = Math.round(4f * density);
         return lp;
+    }
+
+    private void applyLabelShadow(TextView tv, float density) {
+        if (currentPalette.textShadowRadius > 0f) {
+            tv.setShadowLayer(
+                currentPalette.textShadowRadius * density, 0f, 0.7f * density, currentPalette.textShadowColor);
+        } else {
+            tv.setShadowLayer(0f, 0f, 0f, 0);
+        }
     }
 
     private void animateSectionCollapse(LinearLayout body, TextView chevron, boolean collapse) {
@@ -901,7 +1094,7 @@ public final class SidebarAllAppsController {
             oldAnim.cancel();
         }
         int parentW = sectionsContainer != null && sectionsContainer.getWidth() > 0
-            ? sectionsContainer.getWidth() : Math.round(220f * context.getResources().getDisplayMetrics().density);
+            ? sectionsContainer.getWidth() : Math.round(206f * context.getResources().getDisplayMetrics().density);
         body.measure(
             View.MeasureSpec.makeMeasureSpec(parentW, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
@@ -953,91 +1146,185 @@ public final class SidebarAllAppsController {
         anim.start();
     }
 
-    private void transferPillAppearance(ViewGroup turbo, View dock, LinearLayout column) {
-        Resources res = context.getResources();
-        Drawable bg = dock.getBackground();
-        if (bg != null && bg.getConstantState() != null) {
-            column.setBackground(bg.getConstantState().newDrawable(res).mutate());
-        } else if (!blurSupported) {
-            GradientDrawable fallback = new GradientDrawable();
-            fallback.setShape(GradientDrawable.RECTANGLE);
-            fallback.setColor(0xDC26282E);
-            column.setBackground(fallback);
-        } else {
-            column.setBackgroundColor(0x28262626);
-        }
-        if (blurSupported) {
-            boolean gameStyle = false;
+    private void updateSurfacePalette(ViewGroup turbo) {
+        SurfaceKind kind = SurfaceKind.NORMAL_DAY;
+        boolean darkUi = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        if (turbo != null) {
             try {
-                Object styleObj = XposedHelpers.getObjectField(turbo, "j");
-                if (styleObj != null) {
-                    gameStyle = (boolean) XposedHelpers.callMethod(styleObj, "f");
+                Object typeObj = XposedHelpers.getObjectField(turbo, "j");
+                if (typeObj != null) {
+                    boolean isNormal = (boolean) XposedHelpers.callMethod(typeObj, "e");
+                    boolean isGame = (boolean) XposedHelpers.callMethod(typeObj, "f");
+                    if (isNormal) {
+                        kind = darkUi ? SurfaceKind.NORMAL_NIGHT : SurfaceKind.NORMAL_DAY;
+                    } else if (isGame) {
+                        kind = SurfaceKind.TOOLBOX_GAME;
+                    } else {
+                        kind = SurfaceKind.TOOLBOX_VIDEO;
+                    }
+                } else {
+                    kind = darkUi ? SurfaceKind.NORMAL_NIGHT : SurfaceKind.NORMAL_DAY;
                 }
             } catch (Throwable ignored) {
+                kind = darkUi ? SurfaceKind.NORMAL_NIGHT : SurfaceKind.NORMAL_DAY;
             }
-            if (gameStyle) {
-                applyNativeBlur(column, true, false);
-            } else {
-                applyPillPreserveBlur(column);
-            }
-            clearNativeBlur(dock);
+        } else {
+            kind = darkUi ? SurfaceKind.NORMAL_NIGHT : SurfaceKind.NORMAL_DAY;
         }
-        dock.setBackground(null);
-        float radius = readHostCornerRadius(res);
-        applyRoundedOutline(column, radius);
-        dock.setClipToOutline(false);
+        this.currentSurfaceKind = kind;
+        this.currentPalette = new Palette(kind);
+    }
+
+    private void applyColumnSurface(ViewGroup turbo, View dock, LinearLayout column) {
+        clearNativeSurface(dock);
+        float radius = readHostCornerRadius(context.getResources());
+        applyContainerSurface(column, radius, true);
     }
 
     private void applyPanelSurfaceStyle(LinearLayout panel) {
         if (panel == null) return;
-        Resources res = context.getResources();
-        float radius = readHostCornerRadius(res);
-        boolean darkMode = (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        if (blurSupported) {
-            panel.setBackgroundColor(darkMode ? 0x991C1D22 : 0x26FFFFFF);
-            applyNativeBlur(panel, darkMode, true);
-        } else {
-            GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.RECTANGLE);
-            bg.setCornerRadius(radius);
-            bg.setColor(darkMode ? 0xEB202228 : 0xE6343844);
-            bg.setStroke(Math.max(1, Math.round(context.getResources().getDisplayMetrics().density)), 0x2AFFFFFF);
-            panel.setBackground(bg);
+        float radius = readHostCornerRadius(context.getResources());
+        applyContainerSurface(panel, radius, true);
+
+        float density = context.getResources().getDisplayMetrics().density;
+        if (searchCapsule != null) {
+            GradientDrawable searchBg = new GradientDrawable();
+            searchBg.setShape(GradientDrawable.RECTANGLE);
+            searchBg.setCornerRadius(16f * density);
+            searchBg.setColor(currentPalette.capsuleFill);
+            searchBg.setStroke(Math.max(1, Math.round(0.6f * density)), currentPalette.capsuleStroke);
+            searchCapsule.setBackground(searchBg);
         }
-        applyRoundedOutline(panel, radius);
+        if (searchGlyph != null) searchGlyph.setTintColor(currentPalette.glyphTint);
+        if (clearSearchBtn != null) clearSearchBtn.setTintColor(currentPalette.glyphTint);
+        if (editGlyph != null) editGlyph.setTintColor(currentPalette.glyphTint);
+        if (searchInput != null) {
+            searchInput.setTextColor(currentPalette.primaryText);
+            searchInput.setHintTextColor(currentPalette.hintText);
+            applyLabelShadow(searchInput, density);
+        }
+        if (editBtnWrap != null) {
+            GradientDrawable editBg = new GradientDrawable();
+            editBg.setShape(GradientDrawable.OVAL);
+            editBg.setColor(currentPalette.capsuleFill);
+            editBg.setStroke(Math.max(1, Math.round(0.6f * density)), currentPalette.capsuleStroke);
+            editBtnWrap.setBackground(editBg);
+        }
     }
 
-    private void applyPillPreserveBlur(ViewGroup target) {
-        try {
-            Class<?> mCls = XposedHelpers.findClassIfExists("com.miui.common.utils.m", hostLoader);
-            if (mCls == null) return;
-            XposedHelpers.callStaticMethod(mCls, "g", target, true);
-            XposedHelpers.callStaticMethod(mCls, "d", target, 1);
-            XposedHelpers.callStaticMethod(mCls, "f", target, 1);
-        } catch (Throwable t) {
-            HookLog.error("sidebarExpandPillBlur", t);
-        }
-    }
-
-    private void applyNativeBlur(ViewGroup target, boolean darkTint, boolean strongerBlur) {
-        try {
-            Class<?> mCls = XposedHelpers.findClassIfExists("com.miui.common.utils.m", hostLoader);
-            if (mCls == null) return;
-            XposedHelpers.callStaticMethod(mCls, "g", target, true);
-            XposedHelpers.callStaticMethod(mCls, "d", target, 1);
-            XposedHelpers.callStaticMethod(mCls, "e", target, strongerBlur ? 64 : 50);
-            XposedHelpers.callStaticMethod(mCls, "f", target, 1);
-            ArrayList<Point> points = new ArrayList<>(2);
-            if (darkTint) {
-                points.add(new Point(0xCE202228, 3));
-                points.add(new Point(0x4D000000, 15));
-            } else {
-                points.add(new Point(-786094811, 3));
-                points.add(new Point(-7566196, 15));
+    private void applyContainerSurface(ViewGroup target, float radius, boolean applyShadow) {
+        switch (currentSurfaceKind) {
+            case NORMAL_DAY, NORMAL_NIGHT -> {
+                if (blurSupported) {
+                    target.setBackgroundColor(Color.TRANSPARENT);
+                    ArrayList<Point> points = new ArrayList<>(2);
+                    if (currentSurfaceKind == SurfaceKind.NORMAL_NIGHT) {
+                        points.add(new Point(-8947849, 107));
+                        points.add(new Point(-15043840, 106));
+                    } else {
+                        points.add(new Point(-7237231, 107));
+                        points.add(new Point(-3343872, 106));
+                    }
+                    applyNativeBlur(target, 100, points);
+                    if (applyShadow) applyNativeShadow(target);
+                } else {
+                    clearNativeBlur(target);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setShape(GradientDrawable.RECTANGLE);
+                    bg.setCornerRadius(radius);
+                    if (currentSurfaceKind == SurfaceKind.NORMAL_NIGHT) {
+                        bg.setColor(0xFA3A3A3A);
+                        bg.setStroke(Math.max(1, Math.round(context.getResources().getDisplayMetrics().density)), 0x0DFFFFFF);
+                    } else {
+                        bg.setColor(0xFAF2F2F2);
+                        bg.setStroke(Math.max(1, Math.round(0.8f * context.getResources().getDisplayMetrics().density)), 0x12000000);
+                    }
+                    target.setBackground(bg);
+                }
             }
+            case TOOLBOX_VIDEO -> {
+                clearNativeBlur(target);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.RECTANGLE);
+                bg.setCornerRadius(radius);
+                // Matches R.color.bg_new_gameturbo (#FA1A1D2D) used by shape_new_turbo_dock_rect & VideoToolBox.
+                bg.setColor(0xFA1A1D2D);
+                bg.setStroke(Math.max(1, Math.round(0.6f * context.getResources().getDisplayMetrics().density)), 0x12FFFFFF);
+                target.setBackground(bg);
+            }
+            case TOOLBOX_GAME -> {
+                if (blurSupported) {
+                    target.setBackgroundColor(0x28252525);
+                    ArrayList<Point> points = new ArrayList<>(2);
+                    points.add(new Point(-786094811, 3));
+                    points.add(new Point(-7566196, 15));
+                    applyNativeBlur(target, 50, points);
+                } else {
+                    clearNativeBlur(target);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setShape(GradientDrawable.RECTANGLE);
+                    bg.setCornerRadius(radius);
+                    bg.setColor(0xE6252525);
+                    bg.setStroke(Math.max(1, Math.round(0.8f * context.getResources().getDisplayMetrics().density)), 0x1EFFFFFF);
+                    target.setBackground(bg);
+                }
+            }
+        }
+        applyRoundedOutline(target, radius);
+    }
+
+    private void syncButtonAppearance() {
+        if (bottomDivider != null) {
+            bottomDivider.setBackgroundColor(currentPalette.dividerColor);
+        }
+        if (expandButton != null) {
+            expandButton.setLeftSide(isLeftSide);
+            expandButton.setLightSurface(currentPalette.lightSurface);
+        }
+    }
+
+    private void applyNativeBlur(ViewGroup target, int blurRadius, ArrayList<Point> points) {
+        try {
+            Class<?> mCls = XposedHelpers.findClassIfExists("com.miui.common.utils.m", hostLoader);
+            if (mCls == null) return;
+            XposedHelpers.callStaticMethod(mCls, "g", target, true);
+            XposedHelpers.callStaticMethod(mCls, "d", target, 1);
+            XposedHelpers.callStaticMethod(mCls, "e", target, blurRadius);
+            XposedHelpers.callStaticMethod(mCls, "f", target, 1);
             XposedHelpers.callStaticMethod(mCls, "c", target, points);
         } catch (Throwable t) {
             HookLog.error("sidebarExpandBlur", t);
+        }
+    }
+
+    private void applyNativeShadow(View target) {
+        try {
+            if (shadowSupported) {
+                Class<?> zCls = XposedHelpers.findClassIfExists("com.miui.common.utils.z0", hostLoader);
+                if (zCls != null) {
+                    float offY = readHostDimenPx("dp_10", 10f);
+                    float blurR = readHostDimenPx("dp_50", 50f);
+                    XposedHelpers.callStaticMethod(zCls, "b", target, 1929379840, 0.0f, offY, blurR, 1.0f);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void clearNativeSurface(View target) {
+        if (target == null) return;
+        target.setBackground(null);
+        target.setClipToOutline(false);
+        target.setOutlineProvider(null);
+        target.setElevation(0f);
+        clearNativeBlur(target);
+        try {
+            Class<?> zCls = XposedHelpers.findClassIfExists("com.miui.common.utils.z0", hostLoader);
+            if (zCls != null) {
+                XposedHelpers.callStaticMethod(zCls, "b", target, 0, 0.0f, 0.0f, 0.0f, 0.0f);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1048,8 +1335,10 @@ public final class SidebarAllAppsController {
             XposedHelpers.callStaticMethod(mCls, "g", target, false);
             if (target instanceof ViewGroup vg) {
                 XposedHelpers.callStaticMethod(mCls, "d", vg, 0);
+                XposedHelpers.callStaticMethod(mCls, "e", vg, 0);
             }
             XposedHelpers.callStaticMethod(mCls, "f", target, 0);
+            XposedHelpers.callStaticMethod(mCls, "c", target, new ArrayList<Point>());
         } catch (Throwable ignored) {
         }
     }
@@ -1063,6 +1352,30 @@ public final class SidebarAllAppsController {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    private boolean queryHostShadowSupported() {
+        try {
+            Class<?> zCls = XposedHelpers.findClassIfExists("com.miui.common.utils.z0", hostLoader);
+            if (zCls != null) {
+                return (boolean) XposedHelpers.callStaticMethod(zCls, "a");
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private int readHostDimenPx(String dimenName, float fallbackDp) {
+        try {
+            Resources res = context.getResources();
+            int id = res.getIdentifier(dimenName, "dimen", context.getPackageName());
+            if (id != 0) {
+                int px = res.getDimensionPixelOffset(id);
+                if (px > 0) return px;
+            }
+        } catch (Throwable ignored) {
+        }
+        return Math.round(fallbackDp * context.getResources().getDisplayMetrics().density);
     }
 
     private float readHostCornerRadius(Resources res) {
@@ -1162,7 +1475,6 @@ public final class SidebarAllAppsController {
 
     private void dismissHostSidebar() {
         hideKeyboardAndClearFocus();
-        restoreWindowNotFocusable();
         if (dockManager != null && dockHolder != null) {
             try {
                 XposedHelpers.callMethod(dockManager, "X", dockHolder);
