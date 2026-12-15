@@ -186,8 +186,10 @@ public final class CornerWheelModel {
         this.pivotX = this.corner == Corner.RIGHT ? this.screenWidth : 0f;
         this.pivotY = this.screenHeight;
 
+        int shortSidePx = Math.min(this.screenWidth, this.screenHeight);
         float minOuter = 255f * this.density;
-        this.ringOuterRadius = Math.min(this.screenWidth * 0.72f, Math.max(minOuter, this.screenWidth * 0.70f));
+        float rawOuter = Math.min(shortSidePx * 0.72f, Math.max(minOuter, shortSidePx * 0.70f));
+        this.ringOuterRadius = Math.min(this.screenHeight * 0.80f, Math.min(this.screenWidth * 0.80f, rawOuter));
         this.ringInnerRadius = this.ringOuterRadius * 0.50f;
         this.outerTrackRadius = this.ringOuterRadius * 0.87f;
         this.innerTrackRadius = this.ringOuterRadius * 0.675f;

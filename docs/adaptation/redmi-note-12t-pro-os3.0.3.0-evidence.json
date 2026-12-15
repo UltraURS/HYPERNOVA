@@ -2672,6 +2672,312 @@
       "dex": "classes.dex",
       "kind": "method",
       "member": "Lcom/miui/packageInstaller/ui/listcomponets/AppPermissionsInfoViewObject;-><init>(Landroid/content/Context;Lcom/miui/packageInstaller/model/ApkInfo;LJ2/d;LK2/c;)V"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes.dex",
+      "kind": "field",
+      "member": "Lcom/android/systemui/shared/recents/touchableRegion/InternalInsetsInfoCompat;->info:Landroid/view/ViewTreeObserver$InternalInsetsInfo;"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/home/recents/NavStubView$4;->onComputeInternalInsets(Lcom/android/systemui/shared/recents/touchableRegion/InternalInsetsInfoCompat;)V"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/home/recents/NavStubView$4;->this$0:Lcom/miui/home/recents/NavStubView;"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/home/recents/NavStubView;->mUseEmptyTouchableRegion:Z"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/home/recents/NavStubView;->mKeepHidden:Z"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/home/recents/NavStubView;->mDisableTouch:Z"
+    },
+    {
+      "input_id": "home",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/home/recents/GestureStubView;->updateTouchRegion(Lcom/android/systemui/shared/recents/touchableRegion/InternalInsetsInfoCompat;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/windowmanager/newbox/TurboLayout;->v()V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/windowmanager/newbox/TurboLayout;->getBoxView()Landroid/view/View;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/gamebooster/windowmanager/newbox/TurboLayout;->a:Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/gamebooster/windowmanager/newbox/TurboLayout;->j:LX3/a;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LX3/a;->f()Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LA4/n;->O(Lcom/miui/dock/sidebar/j;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/dock/sidebar/a;->l(Lcom/miui/dock/sidebar/j;Z)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/dock/sidebar/a;->f:Lcom/miui/dock/sidebar/SidebarAnimParams;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/dock/sidebar/SidebarAnimParams;->getRadius()F"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LS2/b;->q()Ljava/util/List;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LN3/b;->q(Landroid/content/Context;)Ljava/util/List;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LN2/v;->i(Landroid/content/Context;)Ljava/util/Map;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LL2/f;->b()LL2/f;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LL2/f;->c(Landroidx/lifecycle/C;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LL2/f;->b:Ljava/util/List;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes.dex",
+      "kind": "method",
+      "member": "Landroidx/lifecycle/C;-><init>()V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LQ2/c;->h()LQ2/a;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LQ2/c;->j(Landroid/content/Context;)I"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LQ2/c;->n(Landroid/view/View;Landroid/content/Context;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LQ2/a;->a:Ljava/lang/String;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LQ2/a;->b:Ljava/lang/String;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LQ2/a;->c:Ljava/lang/String;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LQ2/a;->d:Ljava/lang/String;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "LQ2/a;->g:Ljava/lang/String;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LU2/i;->d(Ljava/lang/String;I)Landroid/graphics/drawable/Drawable;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LU2/h;->c(Landroid/content/res/Resources;)F"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/U;->g(Ljava/lang/String;Landroid/widget/ImageView;Ln9/c;Landroid/graphics/drawable/Drawable;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "field",
+      "member": "Lcom/miui/common/utils/U;->i:Ln9/c;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->a(Landroid/view/View;F)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->b(Landroid/content/Context;)Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->c(Landroid/view/View;Ljava/util/List;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->d(Landroid/view/ViewGroup;I)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->e(Landroid/view/ViewGroup;I)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->f(Landroid/view/View;I)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/utils/m;->g(Landroid/view/View;Z)Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/utils/D;->D(Ljava/lang/String;I)Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/utils/D;->L(Landroid/content/Context;Ljava/lang/String;I)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/utils/D;->A(Ljava/lang/String;I)Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/gamebooster/utils/D;->X(Landroid/view/View;Ljava/lang/String;Ljava/lang/String;II)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LU2/d;->c()LU2/d;"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "LU2/d;->b(Landroid/content/Context;Ljava/lang/String;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes3.dex",
+      "kind": "method",
+      "member": "LP5/a;->b(Landroid/view/View;)V"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/common/a;->d()Z"
+    },
+    {
+      "input_id": "securitycenter",
+      "dex": "classes2.dex",
+      "kind": "method",
+      "member": "Lcom/miui/dock/edit/DockAppEditActivity;->onCreate(Landroid/os/Bundle;)V"
     }
   ]
 }

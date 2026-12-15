@@ -15,6 +15,7 @@ public class FeatureSubmenuTest {
         assertEquals("需勾选系统桌面、手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_GESTURE));
         assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_HIDE_TRIGGER));
         assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_SWIPE_CLOSE));
+        assertEquals("需勾选手机管家作用域", submenu.scopeNote(Feature.SIDEBAR_EXPAND));
         assertEquals("需勾选系统界面作用域", submenu.scopeNote(Feature.FREEFORM_CLOSE));
         assertEquals(java.util.List.of(FeatureSubmenu.CORNER_WHEEL_GROUP), submenu.children());
     }
@@ -24,11 +25,15 @@ public class FeatureSubmenuTest {
         assertEquals("底角斜划", corner.title);
         assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, corner.parent());
         assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.topLevelOf(Feature.CORNER_WHEEL));
+        assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.topLevelOf(Feature.CORNER_WHEEL_LANDSCAPE));
         assertSame(corner, FeatureSubmenu.of(Feature.CORNER_WHEEL));
+        assertSame(corner, FeatureSubmenu.of(Feature.CORNER_WHEEL_LANDSCAPE));
         assertEquals("侧边栏与小窗 · 底角斜划", corner.breadcrumbTitle());
         assertTrue(corner.spansMultipleScopes());
         assertEquals("需勾选系统桌面作用域", corner.scopeNote(Feature.CORNER_WHEEL));
+        assertEquals("需勾选系统桌面作用域", corner.scopeNote(Feature.CORNER_WHEEL_LANDSCAPE));
         assertTrue(FeatureSubmenu.SIDEBAR_AND_FREEFORM.containsFeatureKey(Feature.CORNER_WHEEL.key));
+        assertTrue(FeatureSubmenu.SIDEBAR_AND_FREEFORM.containsFeatureKey(Feature.CORNER_WHEEL_LANDSCAPE.key));
     }
 
     @Test public void bluetoothReconnectSpansTwoScopesAndMarksAllContainedOptions() {
@@ -71,6 +76,7 @@ public class FeatureSubmenuTest {
         assertSame(FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER, FeatureSubmenu.of(Feature.TRAFFIC));
         assertSame(FeatureSubmenu.NOTIFICATIONS_AND_CONTROL_CENTER, FeatureSubmenu.of(Feature.SCREENSHOT_MENU));
         assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.of(Feature.FREEFORM_CLOSE));
+        assertSame(FeatureSubmenu.SIDEBAR_AND_FREEFORM, FeatureSubmenu.of(Feature.SIDEBAR_EXPAND));
         assertSame(FeatureSubmenu.BLUETOOTH_RECONNECT, FeatureSubmenu.of(Feature.BLUETOOTH_PROMPTS));
         assertSame(FeatureSubmenu.AUTO_POWER_SAVE, FeatureSubmenu.of(Feature.AUTO_POWER_SAVE));
         assertSame(FeatureSubmenu.CHARGE_CONTROL, FeatureSubmenu.of(Feature.CHARGE_CONTROL));

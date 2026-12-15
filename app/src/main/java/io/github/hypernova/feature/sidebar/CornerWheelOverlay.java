@@ -54,15 +54,28 @@ public final class CornerWheelOverlay {
     private final CornerAppCatalog catalog;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final int speedTenths;
+    private final boolean portraitEnabled;
+    private final boolean landscapeEnabled;
 
     private WheelCanvasView activeView;
     private Runnable onExternalDismiss;
 
     public CornerWheelOverlay(Context context, CornerAppCatalog catalog, int speedTenths) {
+        this(context, catalog, speedTenths, true, false);
+    }
+
+    public CornerWheelOverlay(
+            Context context,
+            CornerAppCatalog catalog,
+            int speedTenths,
+            boolean portraitEnabled,
+            boolean landscapeEnabled) {
         this.appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         this.windowManager = (WindowManager) this.appContext.getSystemService(Context.WINDOW_SERVICE);
         this.catalog = catalog;
         this.speedTenths = CornerWheelModel.clampSpeedTenths(speedTenths);
+        this.portraitEnabled = portraitEnabled;
+        this.landscapeEnabled = landscapeEnabled;
     }
 
     public void setOnExternalDismiss(Runnable callback) {
@@ -127,7 +140,9 @@ public final class CornerWheelOverlay {
 
     private void showOnMain(
             Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
-        if (!CornerSwipeTrigger.isPortrait(screenWidth, screenHeight)) return;
+        boolean portrait = CornerSwipeTrigger.isPortrait(screenWidth, screenHeight);
+        boolean landscape = CornerSwipeTrigger.isLandscape(screenWidth, screenHeight);
+        if ((portrait && !portraitEnabled) || (landscape && !landscapeEnabled) || (!portrait && !landscape)) return;
         if (activeView != null) {
             activeView.detachNow();
             activeView = null;
@@ -288,9 +303,14 @@ public final class CornerWheelOverlay {
             textPaint.setTextAlign(Paint.Align.CENTER);
         }
 
+        private int openingOrientation;
+
         boolean attachAndOpen(
                 Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
             this.density = density;
+            this.openingOrientation = CornerSwipeTrigger.isLandscape(screenWidth, screenHeight)
+                ? Configuration.ORIENTATION_LANDSCAPE
+                : Configuration.ORIENTATION_PORTRAIT;
 
             List<AppEntry> items = catalog.snapshotOrTriggerLoad(() -> {
                 if (!attached || closing) return;
@@ -410,7 +430,9 @@ public final class CornerWheelOverlay {
         @Override
         protected void onConfigurationChanged(Configuration newConfig) {
             super.onConfigurationChanged(newConfig);
-            if (attached && newConfig.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            boolean keep = (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT && portraitEnabled)
+                || (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE && landscapeEnabled);
+            if (attached && (!keep || newConfig.orientation != openingOrientation)) {
                 detachNow();
                 if (activeView == this) activeView = null;
                 if (onExternalDismiss != null) onExternalDismiss.run();
@@ -847,7 +869,7 @@ public final class CornerWheelOverlay {
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             lp.setTitle("HypernovaCornerWheel");
             try {
                 windowManager.addView(this, lp);

@@ -1,7 +1,7 @@
 package io.github.hypernova.feature.sidebar;
 
 /**
- * Pure-Java recognizer for bottom-corner diagonal inward swipes (portrait only).
+ * Pure-Java recognizer for bottom-corner diagonal inward swipes (portrait and landscape).
  * Triggers immediately once displacement confirms the diagonal cone without pre-hold delay.
  */
 public final class CornerSwipeTrigger {
@@ -22,6 +22,9 @@ public final class CornerSwipeTrigger {
     public static final float CORNER_WIDTH_RATIO = 0.16f;
     public static final float MIN_CORNER_WIDTH_DP = 52f;
     public static final float MIN_HOT_BAND_DP = 52f;
+    public static final float LANDSCAPE_RIM_THICKNESS_DP = 18f;
+    public static final float LANDSCAPE_MAX_BOTTOM_BAND_DP = 24f;
+    public static final float LANDSCAPE_RIM_SPAN_DP = 52f;
     public static final float CONFIRM_DP = 12f;
     public static final float BOTTOM_MIN_ANGLE_DEG = 10f;
     public static final float SIDE_MIN_ANGLE_DEG = 22f;
@@ -39,14 +42,50 @@ public final class CornerSwipeTrigger {
         return screenWidth > 0 && screenHeight > 0 && screenWidth < screenHeight;
     }
 
+    public static boolean isLandscape(int screenWidth, int screenHeight) {
+        return screenWidth > 0 && screenHeight > 0 && screenWidth > screenHeight;
+    }
+
     public static Corner detectCorner(
             float rawX, float rawY, int screenWidth, int screenHeight, float density, float hotHeightPx) {
-        if (!isPortrait(screenWidth, screenHeight) || density <= 0f) return null;
-        float cornerW = Math.max(MIN_CORNER_WIDTH_DP * density, screenWidth * CORNER_WIDTH_RATIO);
-        float hotH = Math.max(MIN_HOT_BAND_DP * density, hotHeightPx);
-        if (rawY < screenHeight - hotH || rawY > screenHeight) return null;
-        if (rawX >= 0f && rawX <= cornerW) return Corner.LEFT;
-        if (rawX >= screenWidth - cornerW && rawX <= screenWidth) return Corner.RIGHT;
+        return detectCorner(rawX, rawY, screenWidth, screenHeight, density, hotHeightPx, true, false);
+    }
+
+    public static Corner detectCorner(
+            float rawX,
+            float rawY,
+            int screenWidth,
+            int screenHeight,
+            float density,
+            float hotHeightPx,
+            boolean portraitEnabled,
+            boolean landscapeEnabled) {
+        if (density <= 0f || screenWidth <= 0 || screenHeight <= 0) return null;
+        if (isPortrait(screenWidth, screenHeight)) {
+            if (!portraitEnabled) return null;
+            float cornerW = Math.max(MIN_CORNER_WIDTH_DP * density, screenWidth * CORNER_WIDTH_RATIO);
+            float hotH = Math.max(MIN_HOT_BAND_DP * density, hotHeightPx);
+            if (rawY < screenHeight - hotH || rawY > screenHeight) return null;
+            if (rawX >= 0f && rawX <= cornerW) return Corner.LEFT;
+            if (rawX >= screenWidth - cornerW && rawX <= screenWidth) return Corner.RIGHT;
+            return null;
+        }
+        if (isLandscape(screenWidth, screenHeight) && landscapeEnabled) {
+            float rimSpan = Math.min(LANDSCAPE_RIM_SPAN_DP * density, screenWidth * 0.25f);
+            float sideBand = LANDSCAPE_RIM_THICKNESS_DP * density;
+            float bottomBand = Math.max(
+                LANDSCAPE_RIM_THICKNESS_DP * density,
+                hotHeightPx > 0f ? Math.min(LANDSCAPE_MAX_BOTTOM_BAND_DP * density, hotHeightPx) : 0f);
+            if (rawX < 0f || rawX > screenWidth || rawY < 0f || rawY > screenHeight) return null;
+            boolean inBottomBand = rawY >= screenHeight - bottomBand;
+            boolean inSideSpan = rawY >= screenHeight - rimSpan;
+            if ((rawX <= rimSpan && inBottomBand) || (rawX <= sideBand && inSideSpan)) {
+                return Corner.LEFT;
+            }
+            if ((rawX >= screenWidth - rimSpan && inBottomBand) || (rawX >= screenWidth - sideBand && inSideSpan)) {
+                return Corner.RIGHT;
+            }
+        }
         return null;
     }
 
@@ -74,9 +113,36 @@ public final class CornerSwipeTrigger {
             boolean enabled,
             boolean unlocked,
             boolean sideStrip) {
+        return onDown(
+            pointerId,
+            rawX,
+            rawY,
+            screenWidth,
+            screenHeight,
+            density,
+            hotHeightPx,
+            enabled,
+            false,
+            unlocked,
+            sideStrip);
+    }
+
+    public Decision onDown(
+            int pointerId,
+            float rawX,
+            float rawY,
+            int screenWidth,
+            int screenHeight,
+            float density,
+            float hotHeightPx,
+            boolean portraitEnabled,
+            boolean landscapeEnabled,
+            boolean unlocked,
+            boolean sideStrip) {
         reset();
-        if (!enabled || !unlocked) return Decision.PASS_THROUGH;
-        Corner detected = detectCorner(rawX, rawY, screenWidth, screenHeight, density, hotHeightPx);
+        if (!unlocked || (!portraitEnabled && !landscapeEnabled)) return Decision.PASS_THROUGH;
+        Corner detected = detectCorner(
+            rawX, rawY, screenWidth, screenHeight, density, hotHeightPx, portraitEnabled, landscapeEnabled);
         if (detected == null) return Decision.PASS_THROUGH;
         this.state = State.ARMING;
         this.corner = detected;

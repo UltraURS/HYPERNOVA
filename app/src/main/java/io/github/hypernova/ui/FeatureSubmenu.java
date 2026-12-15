@@ -24,19 +24,21 @@ enum FeatureSubmenu {
     SIDEBAR_AND_FREEFORM(
         "sidebar_freeform",
         "侧边栏与小窗",
-        "返回手势呼出与阈值、隐藏触发条、外滑收回、底角斜划、小窗关闭按钮",
+        "返回手势呼出与阈值、隐藏触发条、外滑收回、侧边栏拓展、底角斜划、小窗关闭按钮",
         null,
         Feature.SIDEBAR_GESTURE,
         Feature.SIDEBAR_HIDE_TRIGGER,
         Feature.SIDEBAR_SWIPE_CLOSE,
+        Feature.SIDEBAR_EXPAND,
         Feature.FREEFORM_CLOSE
     ),
     CORNER_WHEEL_GROUP(
         "corner_wheel_group",
         "底角斜划",
-        "管理收藏应用、底角斜划开关与轮盘转速（0.1x～2.0x）",
+        "管理收藏应用、竖/横屏底角斜划开关与轮盘转速（0.1x～2.0x）",
         "sidebar_freeform",
-        Feature.CORNER_WHEEL
+        Feature.CORNER_WHEEL,
+        Feature.CORNER_WHEEL_LANDSCAPE
     ),
     BLUETOOTH_RECONNECT(
         "bluetooth_reconnect_group",

@@ -818,7 +818,7 @@ public final class MainActivity extends Activity {
         LinearLayout options = card(); boolean added = false;
         String requestedFeature = getIntent().getStringExtra(FEATURE_ROW);
         if (submenu == FeatureSubmenu.CORNER_WHEEL_GROUP) {
-            navigationRow(options, "管理收藏应用", "手动添加或取消收藏，支持搜索与长按拖动调整轮盘顺序",
+            navigationRow(options, "管理收藏应用", "手动添加或取消收藏，支持搜索与长按拖动调整轮盘顺序（竖横屏共用）",
                 () -> startActivity(new Intent(this, CornerFavoritesActivity.class)));
             added = true;
         }
@@ -841,7 +841,7 @@ public final class MainActivity extends Activity {
             if (feature == Feature.SIDEBAR_GESTURE) { divider(options); sidebarTimingRow(options, scopeNote); }
             else if (feature == Feature.AUTO_POWER_SAVE) { divider(options); powerSaveThresholdRow(options, scopeNote); }
             else if (feature == Feature.CHARGE_CONTROL) { divider(options); chargeControlThresholdRow(options, scopeNote); }
-            else if (feature == Feature.CORNER_WHEEL) { divider(options); cornerWheelSpeedRow(options, scopeNote); }
+            else if (feature == Feature.CORNER_WHEEL_LANDSCAPE) { divider(options); cornerWheelSpeedRow(options, scopeNote); }
         }
         if (added) content.addView(options);
         if (submenu == FeatureSubmenu.SIDEBAR_AND_FREEFORM) {

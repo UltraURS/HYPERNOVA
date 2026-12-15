@@ -100,7 +100,9 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         boolean calendarAds = prefs.getBoolean(Feature.CALENDAR_ADS.key, false);
                         boolean weatherAds = prefs.getBoolean(Feature.WEATHER_ADS.key, false);
                         boolean swipeClose = prefs.getBoolean(Feature.SIDEBAR_SWIPE_CLOSE.key, false);
+                        boolean sidebarExpand = prefs.getBoolean(Feature.SIDEBAR_EXPAND.key, false);
                         boolean cornerWheel = prefs.getBoolean(Feature.CORNER_WHEEL.key, false);
+                        boolean cornerWheelLandscape = prefs.getBoolean(Feature.CORNER_WHEEL_LANDSCAPE.key, false);
                         boolean freeformClose = prefs.getBoolean(Feature.FREEFORM_CLOSE.key, false);
                         boolean bluetooth = prefs.getBoolean(Feature.BLUETOOTH_RECONNECT.key, false);
                         boolean bluetoothPrompts = prefs.getBoolean(Feature.BLUETOOTH_PROMPTS.key, false);
@@ -120,13 +122,13 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         int powerThreshold = PowerSaveRule.clampThreshold(
                             prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
                         if (powerWorker ? !(autoPower || chargeControl) : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
-                            : home ? !(sidebar || cornerWheel) : calendar ? !calendarAds : weather ? !weatherAds
+                            : home ? !(sidebar || cornerWheel || cornerWheelLandscape) : calendar ? !calendarAds : weather ? !weatherAds
                             : health ? !prefs.getBoolean(Feature.HEALTH_FORCE_UPDATE.key, false)
                             : stk ? !prefs.getBoolean(Feature.STK_WELCOME.key, false)
                             : privacyHost ? !(helperAppStats || helperSignalStats || regAppStats || analyticsUsage)
                             : xiaoai ? !prefs.getBoolean(Feature.XIAOAI_CUSTOM.key, false) : screenshot ? !screenshotMenu
                             : guardProvider ? !(guardCapture || guardUpload)
-                            : packageInstaller ? !packageInstallerSkipRisk : !(sidebar || hideTrigger || swipeClose)) {
+                            : packageInstaller ? !packageInstallerSkipRisk : !(sidebar || hideTrigger || swipeClose || sidebarExpand)) {
                             HookLog.info(processName + " DISABLED"); return;
                         }
                         if (!(powerWorker ? DeviceProfile.verifyPowerCenter(context) : DeviceProfile.verify(context, packageName))) {
@@ -158,7 +160,10 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         }
                         else if (home) new Handler(Looper.getMainLooper()).post(() -> {
                             if (sidebar) SidebarGestureHook.install(loader, holdMillis);
-                            if (cornerWheel) CornerWheelHook.install(context, loader, cornerSpeedTenths, prefs);
+                            if (cornerWheel || cornerWheelLandscape) {
+                                CornerWheelHook.install(
+                                    context, loader, cornerWheel, cornerWheelLandscape, cornerSpeedTenths, prefs);
+                            }
                         });
                         else if (calendar) CalendarAdHook.install(loader);
                         else if (weather) WeatherAdHook.install(loader);
@@ -180,6 +185,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                             if (hideTrigger) SidebarTriggerHook.install(loader);
                             if (sidebar) SidebarPanelHook.install(loader);
                             if (swipeClose) SidebarSwipeHook.install(loader);
+                            if (sidebarExpand) io.github.hypernova.feature.sidebar.SidebarExpandHook.install(loader);
                         });
                     } catch (Throwable error) { HookLog.error(packageName, error); }
                 };

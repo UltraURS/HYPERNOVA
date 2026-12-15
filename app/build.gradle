@@ -8,8 +8,8 @@ android {
         applicationId 'io.github.hypernova'
         minSdk 35
         targetSdk 35
-        versionCode legacyConfigMigration ? 41 : 46
-        versionName legacyConfigMigration ? '0.3.6-migration' : '0.3.6-dev'
+        versionCode legacyConfigMigration ? 41 : 47
+        versionName legacyConfigMigration ? '0.3.7-migration' : '0.3.7-dev'
         resValue 'string', 'module_version', versionName
         buildConfigField 'boolean', 'LEGACY_CONFIG_MIGRATION', legacyConfigMigration.toString()
     }
