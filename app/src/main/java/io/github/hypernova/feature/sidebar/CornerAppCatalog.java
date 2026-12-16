@@ -16,15 +16,16 @@ import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import io.github.hypernova.feature.sidebar.CornerFavoritesCodec.Snapshot;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.AppEntry;
+import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.AppKey;
 import io.github.hypernova.hook.HookLog;
 import java.lang.reflect.Method;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,7 +65,14 @@ public final class CornerAppCatalog {
     private final List<String> favoritePackages = new ArrayList<>();
     private long favoritesTs;
     private final List<Runnable> pendingCallbacks = new ArrayList<>();
-    private volatile List<String> cachedSuggestions = new ArrayList<>();
+    private final ExecutorService recentExecutor = Executors.newSingleThreadExecutor(r ->
+        new Thread(r, "hypernova-corner-recent"));
+    private final int userId;
+    private List<AppEntry> appsByName = List.of();
+    private List<AppKey> recentOrder = List.of();
+    private long lastHistoryMs;
+    private boolean refreshingRecent;
+    private Runnable onRecentReady;
     private volatile List<AppEntry> cachedEntries = new ArrayList<>();
     private volatile boolean loading;
     private volatile boolean loadedOnce;
@@ -83,6 +91,7 @@ public final class CornerAppCatalog {
 
     public CornerAppCatalog(Context context, SharedPreferences remotePrefs) {
         this.appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        this.userId = RecentAppOrder.currentUserId(appContext);
         this.localPrefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.remotePrefs = remotePrefs;
         synchronized (lock) {
@@ -98,7 +107,38 @@ public final class CornerAppCatalog {
     }
 
     public void preloadAsync() {
+        refreshRecentAsync();
         refreshAsync(null);
+    }
+
+    // Start while the finger is still in the corner. Icon decoding must not delay this query.
+    void refreshRecentAsync() {
+        synchronized (lock) {
+            if (refreshingRecent) return;
+            refreshingRecent = true;
+        }
+        recentExecutor.execute(() -> {
+            try {
+                long now = SystemClock.uptimeMillis();
+                boolean full = recentOrder.isEmpty() || now - lastHistoryMs >= 30_000L;
+                List<AppKey> next = RecentAppOrder.load(appContext, full ? null : recentOrder);
+                if (full) lastHistoryMs = now;
+                synchronized (lock) {
+                    if (!next.equals(recentOrder)) {
+                        recentOrder = next;
+                        rebuildCachedOrderingFastLocked();
+                    }
+                }
+            } finally {
+                Runnable callback;
+                synchronized (lock) {
+                    refreshingRecent = false;
+                    callback = onRecentReady;
+                    onRecentReady = null;
+                }
+                if (callback != null) appContext.getMainExecutor().execute(callback);
+            }
+        });
     }
 
     public void refreshAsync(Runnable onReadyUi) {
@@ -127,15 +167,13 @@ public final class CornerAppCatalog {
 
     public List<AppEntry> snapshotOrTriggerLoad(Runnable onReadyUi) {
         syncFromRemoteFastCheck();
-        List<AppEntry> current = cachedEntries;
+        List<AppEntry> current;
+        synchronized (lock) {
+            if (refreshingRecent && onReadyUi != null) onRecentReady = onReadyUi;
+            current = cachedEntries;
+        }
         if (!loadedOnce || current.isEmpty()) {
             refreshAsync(onReadyUi);
-            if (current.isEmpty()) {
-                current = queryMetadataOnlySafe();
-                if (!current.isEmpty()) {
-                    cachedEntries = current;
-                }
-            }
         }
         return current;
     }
@@ -323,33 +361,6 @@ public final class CornerAppCatalog {
         }
     }
 
-    private List<AppEntry> queryMetadataOnlySafe() {
-        try {
-            PackageManager pm = appContext.getPackageManager();
-            Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> resolved = pm.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0L));
-            Set<String> blacklist = queryFreeformBlacklist();
-            String hostPkg = appContext.getPackageName();
-            Map<String, RawApp> rawByPackage = new HashMap<>(resolved.size());
-            for (ResolveInfo info : resolved) {
-                if (info == null || info.activityInfo == null) continue;
-                String pkg = info.activityInfo.packageName;
-                if (pkg == null || pkg.equals(hostPkg) || pkg.equals(SELF_PACKAGE) || blacklist.contains(pkg)) continue;
-                if (!rawByPackage.containsKey(pkg)) {
-                    rawByPackage.put(pkg, new RawApp(pkg, info.activityInfo.name, safeLabel(pm, info, pkg)));
-                }
-            }
-            List<String> suggestions = queryFreeformSuggestions();
-            cachedSuggestions = suggestions;
-            synchronized (lock) {
-                return orderEntriesLocked(rawByPackage, suggestions);
-            }
-        } catch (Throwable t) {
-            HookLog.error("cornerWheelQuickQuery", t);
-            return new ArrayList<>();
-        }
-    }
-
     private void loadEntriesAndIcons() {
         PackageManager pm = appContext.getPackageManager();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -368,20 +379,23 @@ public final class CornerAppCatalog {
             }
         }
 
-        Map<String, RawApp> rawByPackage = new HashMap<>(byPackage.size());
+        List<AppEntry> apps = new ArrayList<>(byPackage.size());
         for (Map.Entry<String, ResolveInfo> pair : byPackage.entrySet()) {
             ResolveInfo info = pair.getValue();
             String pkg = pair.getKey();
-            rawByPackage.put(pkg, new RawApp(pkg, info.activityInfo.name, safeLabel(pm, info, pkg)));
+            apps.add(new AppEntry(pkg, info.activityInfo.name, safeLabel(pm, info, pkg), false));
         }
-
-        List<String> suggestions = queryFreeformSuggestions();
-        cachedSuggestions = suggestions;
+        Collator collator = Collator.getInstance(Locale.getDefault());
+        apps.sort((a, b) -> {
+            int byName = collator.compare(a.label, b.label);
+            return byName != 0 ? byName : a.packageName.compareTo(b.packageName);
+        });
         List<AppEntry> ordered;
         synchronized (lock) {
-            ordered = orderEntriesLocked(rawByPackage, suggestions);
+            appsByName = apps;
+            rebuildCachedOrderingFastLocked();
+            ordered = cachedEntries;
         }
-        cachedEntries = ordered;
         loadedOnce = true;
         notifyUiCallbacksKeepRegistered();
 
@@ -457,57 +471,13 @@ public final class CornerAppCatalog {
         }
     }
 
-    /** Rebuilds cachedEntries purely in memory using cachedSuggestions without any Binder IPC. */
     private void rebuildCachedOrderingFastLocked() {
-        List<AppEntry> previous = cachedEntries;
-        if (previous.isEmpty()) return;
-        Map<String, RawApp> rawByPackage = new HashMap<>(previous.size());
-        for (AppEntry entry : previous) {
-            rawByPackage.put(entry.packageName, new RawApp(entry.packageName, entry.activityName, entry.label));
-        }
-        cachedEntries = orderEntriesLocked(rawByPackage, cachedSuggestions);
-    }
-
-    private List<AppEntry> orderEntriesLocked(Map<String, RawApp> rawByPackage, List<String> suggestions) {
-        List<AppEntry> ordered = new ArrayList<>(rawByPackage.size());
-        Set<String> seen = new HashSet<>();
-
-        for (String favPkg : favoritePackages) {
-            RawApp raw = rawByPackage.get(favPkg);
-            if (raw != null && seen.add(favPkg)) {
-                ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, true));
-            }
-        }
-        if (suggestions != null) {
-            for (String suggestedPkg : suggestions) {
-                RawApp raw = rawByPackage.get(suggestedPkg);
-                if (raw != null && seen.add(suggestedPkg)) {
-                    ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, false));
-                }
-            }
-        }
-
-        List<RawApp> remaining = new ArrayList<>();
-        for (RawApp raw : rawByPackage.values()) {
-            if (seen.add(raw.packageName)) remaining.add(raw);
-        }
-        Collator collator = Collator.getInstance(Locale.getDefault());
-        remaining.sort((a, b) -> collator.compare(a.label, b.label));
-        for (RawApp raw : remaining) {
-            ordered.add(new AppEntry(raw.packageName, raw.activityName, raw.label, false));
-        }
-        return ordered;
+        cachedEntries = CornerWheelModel.orderApps(appsByName, favoritePackages, recentOrder, userId);
     }
 
     private Set<String> queryFreeformBlacklist() {
         Set<String> out = new HashSet<>();
         queryMultiWindowStrings("getFreeformBlackList", out);
-        return out;
-    }
-
-    private List<String> queryFreeformSuggestions() {
-        List<String> out = new ArrayList<>();
-        queryMultiWindowStrings("getFreeformSuggestionList", out);
         return out;
     }
 
@@ -604,15 +574,4 @@ public final class CornerAppCatalog {
         return pkg + "/" + activity;
     }
 
-    private static final class RawApp {
-        final String packageName;
-        final String activityName;
-        final String label;
-
-        RawApp(String packageName, String activityName, String label) {
-            this.packageName = packageName;
-            this.activityName = activityName;
-            this.label = label;
-        }
-    }
 }

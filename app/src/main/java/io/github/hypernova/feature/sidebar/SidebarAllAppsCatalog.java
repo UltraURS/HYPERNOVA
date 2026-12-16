@@ -1,8 +1,5 @@
 package io.github.hypernova.feature.sidebar;
 
-import android.app.ActivityManager;
-import android.app.usage.UsageStats;
-import android.app.usage.UsageStatsManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -31,7 +28,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -298,7 +294,7 @@ public final class SidebarAllAppsCatalog {
         long now = android.os.SystemClock.uptimeMillis();
         if (previous != null && !previous.apps.isEmpty() && now - lastScanMs < 30_000L
                 && allowed.equals(lastAllowed) && hidden.equals(lastHidden)) {
-            List<AppKey> recent = loadRecentOrder(previous.recentOrder);
+            List<AppKey> recent = RecentAppOrder.load(appContext, previous.recentOrder);
             if (pinned.appKeys.equals(previous.pinnedSet.appKeys)
                     && pinned.shortcutIds.equals(previous.pinnedSet.shortcutIds)
                     && pinned.shortcutTitles.equals(previous.pinnedSet.shortcutTitles)
@@ -309,7 +305,7 @@ public final class SidebarAllAppsCatalog {
                 previous.shortcuts.isEmpty() ? loadQuickShortcuts() : previous.shortcuts);
         }
         Snapshot result = new Snapshot(pinned, loadLaunchableFreeformApps(allowed, hidden),
-            loadRecentOrder(null), loadQuickShortcuts());
+            RecentAppOrder.load(appContext, null), loadQuickShortcuts());
         lastScanMs = now;
         lastAllowed = allowed;
         lastHidden = new HashMap<>();
@@ -431,61 +427,6 @@ public final class SidebarAllAppsCatalog {
             }
         }
         return result;
-    }
-
-    @SuppressWarnings("deprecation")
-    private List<AppKey> loadRecentOrder(List<AppKey> fallback) {
-        List<AppKey> out = new ArrayList<>();
-        Set<AppKey> seen = new HashSet<>();
-        try {
-            ActivityManager am = appContext.getSystemService(ActivityManager.class);
-            if (am != null) {
-                List<ActivityManager.RecentTaskInfo> tasks = am.getRecentTasks(
-                    32, ActivityManager.RECENT_IGNORE_UNAVAILABLE | ActivityManager.RECENT_WITH_EXCLUDED);
-                if (tasks != null) {
-                    for (ActivityManager.RecentTaskInfo task : tasks) {
-                        if (task == null || task.baseIntent == null) continue;
-                        ComponentName cn = task.baseIntent.getComponent();
-                        String pkg = cn != null ? cn.getPackageName() : task.baseIntent.getPackage();
-                        if (pkg == null || pkg.isEmpty()) continue;
-                        int userId = 0;
-                        try {
-                            userId = XposedHelpers.getIntField(task, "userId");
-                        } catch (Throwable ignored) {
-                        }
-                        AppKey key = new AppKey(pkg, userId);
-                        if (seen.add(key)) out.add(key);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-
-        if (fallback != null) {
-            for (AppKey key : fallback) if (seen.add(key)) out.add(key);
-            return out;
-        }
-
-        try {
-            UsageStatsManager usm = appContext.getSystemService(UsageStatsManager.class);
-            if (usm != null) {
-                long now = System.currentTimeMillis();
-                List<UsageStats> stats = usm.queryUsageStats(
-                    UsageStatsManager.INTERVAL_DAILY, now - 7L * 24L * 3600L * 1000L, now);
-                if (stats != null && !stats.isEmpty()) {
-                    stats.sort(Comparator.comparingLong(UsageStats::getLastTimeUsed).reversed());
-                    for (UsageStats stat : stats) {
-                        if (stat == null || stat.getLastTimeUsed() <= 0L) continue;
-                        String pkg = stat.getPackageName();
-                        if (pkg == null || pkg.isEmpty()) continue;
-                        AppKey key = new AppKey(pkg, 0);
-                        if (seen.add(key)) out.add(key);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return out;
     }
 
     private List<ShortcutItem> loadQuickShortcuts() {

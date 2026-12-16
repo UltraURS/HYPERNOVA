@@ -3,7 +3,9 @@ package io.github.hypernova.feature.sidebar;
 import io.github.hypernova.feature.sidebar.CornerSwipeTrigger.Corner;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Pure-Java geometry and interaction state machine for the compact quarter-ring corner wheel.
@@ -31,6 +33,25 @@ public final class CornerWheelModel {
             this.label = label;
             this.favorited = favorited;
         }
+    }
+
+    /** Slot indices increase clockwise on either side. The input is already sorted by label. */
+    static List<AppEntry> orderApps(List<AppEntry> byName, List<String> favorites,
+            List<SidebarAllAppsModel.AppKey> recent, int userId) {
+        Map<String, AppEntry> remaining = new LinkedHashMap<>();
+        for (AppEntry app : byName) remaining.putIfAbsent(app.packageName, app);
+        List<AppEntry> ordered = new ArrayList<>(remaining.size());
+        for (String pkg : favorites) {
+            AppEntry app = remaining.remove(pkg);
+            if (app != null) ordered.add(new AppEntry(pkg, app.activityName, app.label, true));
+        }
+        for (SidebarAllAppsModel.AppKey key : recent) {
+            if (key.userId != userId) continue;
+            AppEntry app = remaining.remove(key.packageName);
+            if (app != null) ordered.add(app);
+        }
+        ordered.addAll(remaining.values());
+        return ordered;
     }
 
     public static final class RectBounds {
@@ -147,6 +168,7 @@ public final class CornerWheelModel {
     private int speedTenths = DEFAULT_SPEED_TENTHS;
 
     private final List<AppEntry> entries = new ArrayList<>();
+    private boolean orderLocked;
     private float scrollSlot;
     private float pointerX;
     private float pointerY;
@@ -205,6 +227,7 @@ public final class CornerWheelModel {
             this.arcEndDeg = 360f - ARC_INSET_DEG;
         }
 
+        orderLocked = false;
         replaceEntries(items, true);
         this.hasPointer = false;
         this.activeZone = ScrollZone.NONE;
@@ -213,6 +236,11 @@ public final class CornerWheelModel {
         this.hoverPopupShown = false;
         this.hoverPopupFocused = false;
         this.lastTickMs = nowMs;
+    }
+
+    /** Late recency results may populate an empty wheel, but must not move an acquired target. */
+    boolean acceptNewOrder() {
+        return entries.isEmpty() || !orderLocked;
     }
 
     /** Updates the app list without resetting scroll/hover while async icons finish loading. */
@@ -256,6 +284,7 @@ public final class CornerWheelModel {
                 || hoveredVirtualSlot != Integer.MIN_VALUE
                 || hoverPopupShown
                 || hoverPopupFocused;
+            orderLocked = true;
             activeZone = zone;
             clearHover();
             return changed;
@@ -270,6 +299,7 @@ public final class CornerWheelModel {
 
         int matched = findHoveredSlot(x, y, prevHover);
         if (matched != prevHover) {
+            orderLocked = true;
             hoveredVirtualSlot = matched;
             hoverStartedAtMs = matched != Integer.MIN_VALUE ? nowMs : 0L;
             hoverPopupShown = false;

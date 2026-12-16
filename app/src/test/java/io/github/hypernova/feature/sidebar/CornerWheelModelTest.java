@@ -13,6 +13,7 @@ import io.github.hypernova.feature.sidebar.CornerWheelModel.ReleaseResult;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.ScrollZone;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.TickResult;
 import io.github.hypernova.feature.sidebar.CornerWheelModel.VisibleSlot;
+import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.AppKey;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -28,6 +29,59 @@ public final class CornerWheelModelTest {
             list.add(new AppEntry("pkg." + i, "pkg." + i + ".Main", "App " + i, i < favoritedCount));
         }
         return list;
+    }
+
+    @Test
+    public void favoritesThenDistinctRecentAppsAreClockwiseOnBothCorners() {
+        List<AppEntry> apps = sampleApps(8, 0);
+        List<AppEntry> ordered = CornerWheelModel.orderApps(apps,
+            List.of("pkg.4", "missing", "pkg.1", "pkg.4"),
+            List.of(new AppKey("pkg.1", 0), new AppKey("pkg.2", 999), new AppKey("pkg.6", 0),
+                new AppKey("pkg.6", 0), new AppKey("absent", 0), new AppKey("pkg.3", 0)), 0);
+        int[] expected = {4, 1, 6, 3, 0, 2, 5, 7};
+        for (Corner corner : Corner.values()) {
+            CornerWheelModel model = new CornerWheelModel();
+            model.open(corner, PORTRAIT_W, PORTRAIT_H, DENSITY, ordered, 0L);
+            List<VisibleSlot> slots = model.visibleSlots();
+            assertEquals(expected.length, slots.size());
+            for (int i = 0; i < expected.length; i++) {
+                assertEquals("pkg." + expected[i], slots.get(i).entry.packageName);
+                assertEquals(i < 2, slots.get(i).entry.favorited);
+                if (i > 0) assertTrue(slots.get(i).angleDeg > slots.get(i - 1).angleDeg);
+            }
+        }
+    }
+
+    @Test
+    public void removingFavoriteReturnsItToRecencyAndMissingHistoryKeepsLabelOrder() {
+        List<AppEntry> apps = sampleApps(10, 0);
+        List<AppKey> history = new ArrayList<>();
+        for (int i = 9; i >= 0; i--) history.add(new AppKey("pkg." + i, 0));
+        List<AppEntry> ordered = CornerWheelModel.orderApps(apps, List.of("pkg.0"), history, 0);
+        assertTrue(ordered.get(0).favorited);
+        assertEquals("pkg.9", ordered.get(1).packageName);
+        assertEquals("pkg.1", ordered.get(9).packageName);
+        ordered = CornerWheelModel.orderApps(apps, List.of(), history, 0);
+        assertFalse(ordered.get(9).favorited);
+        assertEquals("pkg.0", ordered.get(9).packageName);
+        assertEquals(apps, CornerWheelModel.orderApps(apps, List.of(), List.of(), 0));
+    }
+
+    @Test
+    public void lateOrderCannotChangeSelectionBeforeRelease() {
+        CornerWheelModel model = new CornerWheelModel();
+        model.open(Corner.RIGHT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(18, 0), 0L);
+        assertTrue(model.acceptNewOrder());
+        VisibleSlot slot = model.visibleSlots().get(4);
+        model.updatePointer(slot.x, slot.y, 1L);
+        assertFalse(model.acceptNewOrder());
+        assertEquals(slot.entry, model.resolveRelease().entry);
+        model.updatePointer(0, 0, 2L);
+        assertFalse(model.acceptNewOrder());
+        model.open(Corner.LEFT, PORTRAIT_W, PORTRAIT_H, DENSITY, sampleApps(18, 0), 3L);
+        assertTrue(model.acceptNewOrder());
+        model.updatePointer(5f, PORTRAIT_H - model.outerTrackRadius(), 4L);
+        assertFalse(model.acceptNewOrder());
     }
 
     @Test

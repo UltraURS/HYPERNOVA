@@ -376,6 +376,7 @@ public final class CornerWheelHook {
                 unlocked,
                 sideStrip);
             if (decision == Decision.BUFFER_ARMING) {
+                overlay.prepareRecentApps();
                 tracking = true;
                 if (!passthruArming) {
                     bufferedEvents.add(MotionEvent.obtain(ev));

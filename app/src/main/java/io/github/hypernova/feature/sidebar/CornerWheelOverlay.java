@@ -82,6 +82,10 @@ public final class CornerWheelOverlay {
         runOnMain(() -> this.onExternalDismiss = callback);
     }
 
+    void prepareRecentApps() {
+        catalog.refreshRecentAsync();
+    }
+
     public void show(Object owner, Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
         runOnMain(() -> showOnMain(owner, corner, screenWidth, screenHeight, density, rawX, rawY));
     }
@@ -316,6 +320,10 @@ public final class CornerWheelOverlay {
 
             List<AppEntry> items = catalog.snapshotOrTriggerLoad(() -> {
                 if (!attached || closing) return;
+                if (!model.acceptNewOrder()) {
+                    invalidate();
+                    return;
+                }
                 List<AppEntry> refreshed = catalog.snapshotOrTriggerLoad(null);
                 model.replaceEntries(refreshed, false);
                 if (model.hasPointer()) {
