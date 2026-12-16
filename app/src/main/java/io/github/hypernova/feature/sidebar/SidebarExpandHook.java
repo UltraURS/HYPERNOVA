@@ -1,9 +1,11 @@
 package io.github.hypernova.feature.sidebar;
 
+import android.content.Context;
 import android.view.ViewGroup;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 import io.github.hypernova.hook.HookLog;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -13,14 +15,14 @@ import java.util.WeakHashMap;
  * inside com.miui.securitycenter:ui.
  */
 public final class SidebarExpandHook {
-    private static final Map<ViewGroup, SidebarAllAppsController> CONTROLLERS =
+    private static final Map<ViewGroup, WeakReference<SidebarAllAppsController>> CONTROLLERS =
         Collections.synchronizedMap(new WeakHashMap<>());
     private static boolean installed;
     private static volatile SidebarAllAppsCatalog sharedCatalog;
 
     private SidebarExpandHook() { }
 
-    public static void install(ClassLoader loader) {
+    public static void install(Context context, ClassLoader loader) {
         if (installed || loader == null) return;
 
         Class<?> turboCls = XposedHelpers.findClassIfExists(
@@ -100,6 +102,7 @@ public final class SidebarExpandHook {
         }
 
         installed = true;
+        obtainCatalog(context, loader).loadAsync(null);
         HookLog.info("sidebarExpand hooked in :ui");
     }
 
@@ -126,11 +129,12 @@ public final class SidebarExpandHook {
     }
 
     private static SidebarAllAppsController obtainController(ViewGroup turbo, ClassLoader loader) {
-        SidebarAllAppsController existing = CONTROLLERS.get(turbo);
+        WeakReference<SidebarAllAppsController> ref = CONTROLLERS.get(turbo);
+        SidebarAllAppsController existing = ref != null ? ref.get() : null;
         if (existing != null) return existing;
-        SidebarAllAppsCatalog catalog = obtainCatalog(turbo, loader);
+        SidebarAllAppsCatalog catalog = obtainCatalog(turbo.getContext(), loader);
         SidebarAllAppsController created = new SidebarAllAppsController(turbo.getContext(), loader, catalog);
-        CONTROLLERS.put(turbo, created);
+        CONTROLLERS.put(turbo, new WeakReference<>(created));
         return created;
     }
 
@@ -139,7 +143,8 @@ public final class SidebarExpandHook {
         try {
             Object rawTurbo = XposedHelpers.callMethod(holder, "A");
             if (!(rawTurbo instanceof ViewGroup turbo)) return null;
-            SidebarAllAppsController existing = CONTROLLERS.get(turbo);
+            WeakReference<SidebarAllAppsController> ref = CONTROLLERS.get(turbo);
+            SidebarAllAppsController existing = ref != null ? ref.get() : null;
             if (existing == null && loader != null) {
                 existing = obtainController(turbo, loader);
                 existing.attachToTurboLayout(turbo);
@@ -150,12 +155,12 @@ public final class SidebarExpandHook {
         }
     }
 
-    private static SidebarAllAppsCatalog obtainCatalog(ViewGroup turbo, ClassLoader loader) {
+    private static SidebarAllAppsCatalog obtainCatalog(Context context, ClassLoader loader) {
         SidebarAllAppsCatalog local = sharedCatalog;
         if (local != null) return local;
         synchronized (SidebarExpandHook.class) {
             if (sharedCatalog == null) {
-                sharedCatalog = new SidebarAllAppsCatalog(turbo.getContext(), loader);
+                sharedCatalog = new SidebarAllAppsCatalog(context, loader);
             }
             return sharedCatalog;
         }

@@ -25,16 +25,17 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
-import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.Space;
 import android.widget.TextView;
 import de.robv.android.xposed.XposedHelpers;
@@ -140,13 +141,22 @@ public final class SidebarAllAppsController {
     private FrameLayout editBtnWrap;
     private VectorGlyphView editGlyph;
     private EditText searchInput;
-    private ScrollView bodyScrollView;
+    private ListView bodyList;
+    private final AppRows appRows = new AppRows();
     private LinearLayout sectionsContainer;
 
     private Snapshot renderedSnapshot;
     private String renderedQuery = "\u0000";
     private SurfaceKind renderedSurfaceKind;
-    private ViewTreeObserver.OnPreDrawListener pendingEnterAnim;
+    private int windowGeneration;
+    private boolean windowOpen;
+    private boolean panelPrepared;
+    private boolean opening;
+    private static final int IME_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+    private int originalImeFlags;
+    private int originalSoftInputMode;
+    private boolean imeActive;
 
     public SidebarAllAppsController(
             Context context, ClassLoader hostLoader, SidebarAllAppsCatalog catalog) {
@@ -247,6 +257,11 @@ public final class SidebarAllAppsController {
 
     public void onWindowCreated(Object jVar) {
         if (jVar == null) return;
+        hideKeyboardAndClearFocus();
+        int generation = ++windowGeneration;
+        windowOpen = true;
+        panelPrepared = false;
+        opening = false;
         this.dockHolder = jVar;
         this.windowRoot = asFrameLayout(callSafe(jVar, "z"));
         this.dockManager = callSafe(jVar, "o");
@@ -279,7 +294,6 @@ public final class SidebarAllAppsController {
             expandButton.setIconState(SidebarAllAppsModel.buttonIconFor(currentMode, hasToolbox), false);
         }
 
-        cancelPendingEnterAnim();
         if (allAppsPanel != null) {
             allAppsPanel.animate().cancel();
             allAppsPanel.setVisibility(View.GONE);
@@ -291,20 +305,46 @@ public final class SidebarAllAppsController {
         if (searchInput != null && !TextUtils.isEmpty(searchInput.getText())) {
             searchInput.setText("");
         }
-        restoreWindowNotFocusable();
-
         if (dockView != null) {
             ensureDockPopulated(dockView, false);
         }
 
-        // Pre-warm catalog and view hierarchy before the user taps "全部应用" so open animation never stalls.
-        catalog.loadAsync(true, snapshot -> {
-            ensureAllAppsPanelAttached();
-            if (allAppsPanel != null) {
-                applyPanelSurfaceStyle(allAppsPanel);
-                renderSections(snapshot, currentQuery());
+        if (windowRoot == null) return;
+        windowRoot.post(() -> {
+            if (generation != windowGeneration || panelPrepared) return;
+            try {
+                preparePanel();
+            } catch (Throwable t) {
+                HookLog.error("sidebarExpandPrepare", t);
             }
         });
+        catalog.loadAsync(snapshot -> {
+            if (generation != windowGeneration) return;
+            if (!panelPrepared) preparePanel();
+            else if (!opening || renderedSnapshot == null) renderLatest();
+            if (snapshot == null) {
+                sectionsContainer.removeAllViews();
+                sectionsContainer.addView(buildSectionHeaderLabel("应用加载失败，请重新打开侧边栏", false));
+            }
+        });
+    }
+
+    private void preparePanel() {
+        if (panelPrepared || !windowOpen || windowRoot == null) return;
+        ensureAllAppsPanelAttached();
+        applyPanelSurfaceStyle(allAppsPanel);
+        positionAllAppsPanel();
+        panelPrepared = true;
+        renderLatest();
+    }
+
+    private void renderLatest() {
+        Snapshot snapshot = catalog.latestSnapshot();
+        if (snapshot != null) {
+            renderSections(snapshot, currentQuery());
+        } else if (sectionsContainer.getChildCount() == 0) {
+            sectionsContainer.addView(buildSectionHeaderLabel("正在加载…", false));
+        }
     }
 
     public void syncCornerRadius(float radius) {
@@ -318,14 +358,16 @@ public final class SidebarAllAppsController {
     }
 
     public void onWindowDismissing(boolean animated) {
-        cancelPendingEnterAnim();
+        ++windowGeneration;
+        windowOpen = false;
+        opening = false;
         hideKeyboardAndClearFocus();
         if (searchInput != null && !TextUtils.isEmpty(searchInput.getText())) {
             searchInput.setText("");
         }
-        if (allAppsPanel != null && allAppsPanel.getVisibility() == View.VISIBLE) {
+        if (allAppsPanel != null) {
             allAppsPanel.animate().cancel();
-            if (animated) {
+            if (animated && allAppsPanel.getVisibility() == View.VISIBLE) {
                 float dir = isLeftSide ? -1f : 1f;
                 float density = context.getResources().getDisplayMetrics().density;
                 allAppsPanel.animate()
@@ -384,7 +426,7 @@ public final class SidebarAllAppsController {
     }
 
     private void toggleNextMode() {
-        if (dockManager == null || windowRoot == null) return;
+        if (!windowOpen || dockManager == null || windowRoot == null) return;
         boolean hasToolbox = boxView != null;
         Mode next = SidebarAllAppsModel.nextMode(currentMode, hasToolbox);
         if (next == currentMode) return;
@@ -425,31 +467,16 @@ public final class SidebarAllAppsController {
                 .start();
         }
 
-        ensureAllAppsPanelAttached();
-        if (allAppsPanel == null) return;
-        updateSurfacePalette(turboLayout);
-        applyPanelSurfaceStyle(allAppsPanel);
+        preparePanel();
+        if (!panelPrepared) return;
         int[] targetSize = positionAllAppsPanel();
-
-        Snapshot snapshot = catalog.latestSnapshot();
-        if (snapshot != null) {
-            renderSections(snapshot, currentQuery());
-        } else {
-            catalog.loadAsync(true, refreshed -> {
-                if (currentMode == Mode.ALL_APPS) {
-                    renderSections(refreshed, currentQuery());
-                }
-            });
-        }
-
         startPanelEnterAnimation(targetSize[0], targetSize[1], dir, density);
     }
 
     private void startPanelEnterAnimation(int targetW, int targetH, float dir, float density) {
-        cancelPendingEnterAnim();
         allAppsPanel.animate().cancel();
         allAppsPanel.setVisibility(View.VISIBLE);
-        allAppsPanel.setAlpha(0f);
+        allAppsPanel.setAlpha(0.28f);
         allAppsPanel.setScaleX(0.78f);
         allAppsPanel.setScaleY(0.82f);
         allAppsPanel.setTranslationX(dir * 26f * density);
@@ -457,50 +484,22 @@ public final class SidebarAllAppsController {
         allAppsPanel.setPivotX(isLeftSide ? 0f : targetW);
         allAppsPanel.setPivotY(targetH * 0.85f);
 
-        ViewTreeObserver vto = allAppsPanel.getViewTreeObserver();
-        ViewTreeObserver.OnPreDrawListener listener = new ViewTreeObserver.OnPreDrawListener() {
-            @Override
-            public boolean onPreDraw() {
-                if (pendingEnterAnim != this) return true;
-                pendingEnterAnim = null;
-                ViewTreeObserver currentVto = allAppsPanel.getViewTreeObserver();
-                if (currentVto.isAlive()) {
-                    currentVto.removeOnPreDrawListener(this);
-                }
-                if (currentMode != Mode.ALL_APPS || allAppsPanel.getVisibility() != View.VISIBLE) {
-                    return true;
-                }
-                float w = allAppsPanel.getWidth() > 0 ? allAppsPanel.getWidth() : targetW;
-                float h = allAppsPanel.getHeight() > 0 ? allAppsPanel.getHeight() : targetH;
-                allAppsPanel.setPivotX(isLeftSide ? 0f : w);
-                allAppsPanel.setPivotY(h * 0.85f);
-                allAppsPanel.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationX(0f)
-                    .translationY(0f)
-                    .setDuration(280L)
-                    .setInterpolator(OPEN_INTERPOLATOR)
-                    .start();
-                return true;
-            }
-        };
-        pendingEnterAnim = listener;
-        if (vto.isAlive()) {
-            vto.addOnPreDrawListener(listener);
-        }
-        allAppsPanel.invalidate();
-    }
-
-    private void cancelPendingEnterAnim() {
-        if (pendingEnterAnim != null && allAppsPanel != null) {
-            ViewTreeObserver vto = allAppsPanel.getViewTreeObserver();
-            if (vto.isAlive()) {
-                vto.removeOnPreDrawListener(pendingEnterAnim);
-            }
-            pendingEnterAnim = null;
-        }
+        opening = true;
+        int generation = windowGeneration;
+        allAppsPanel.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(220L)
+            .setInterpolator(OPEN_INTERPOLATOR)
+            .withEndAction(() -> {
+                if (generation != windowGeneration || currentMode != Mode.ALL_APPS) return;
+                opening = false;
+                renderLatest();
+            })
+            .start();
     }
 
     private void transitionToPureSidebar() {
@@ -538,7 +537,7 @@ public final class SidebarAllAppsController {
     }
 
     private void animateAllAppsOut() {
-        cancelPendingEnterAnim();
+        opening = false;
         if (allAppsPanel == null || allAppsPanel.getVisibility() != View.VISIBLE) return;
         float density = context.getResources().getDisplayMetrics().density;
         float dir = isLeftSide ? -1f : 1f;
@@ -559,8 +558,9 @@ public final class SidebarAllAppsController {
             .setInterpolator(CLOSE_INTERPOLATOR)
             .withEndAction(() -> {
                 if (currentMode != Mode.ALL_APPS && allAppsPanel != null) {
-                    allAppsPanel.setVisibility(View.GONE);
+                    allAppsPanel.setVisibility(View.INVISIBLE);
                     resetViewTransform(allAppsPanel);
+                    renderLatest();
                 }
             })
             .start();
@@ -571,6 +571,7 @@ public final class SidebarAllAppsController {
         if (allAppsPanel == null) {
             allAppsPanel = buildAllAppsPanel();
         }
+        allAppsPanel.setVisibility(View.INVISIBLE);
         if (allAppsPanel.getParent() != windowRoot) {
             if (allAppsPanel.getParent() instanceof ViewGroup oldParent) {
                 oldParent.removeView(allAppsPanel);
@@ -628,6 +629,10 @@ public final class SidebarAllAppsController {
         int panelTop = Math.max(safeTop, Math.min(rootH - safeBot - panelH, desiredTop));
 
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) allAppsPanel.getLayoutParams();
+        if (lp != null && lp.width == panelW && lp.height == panelH
+                && lp.leftMargin == panelLeft && lp.topMargin == panelTop) {
+            return new int[] { panelW, panelH };
+        }
         if (lp == null) lp = new FrameLayout.LayoutParams(panelW, panelH);
         lp.width = panelW;
         lp.height = panelH;
@@ -660,6 +665,14 @@ public final class SidebarAllAppsController {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setClickable(true);
         panel.setFocusable(false);
+        panel.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) { }
+
+            @Override public void onViewDetachedFromWindow(View view) {
+                // The host can remove the whole dock without calling either panel close method.
+                if (windowOpen && view.getParent() == windowRoot) onWindowDismissing(false);
+            }
+        });
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             panel.setForceDarkAllowed(false);
         }
@@ -699,14 +712,10 @@ public final class SidebarAllAppsController {
         edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         edit.setPadding(0, 0, 0, 0);
         edit.setOnFocusChangeListener((v, hasFocus) -> {
-            if (hasFocus) enableWindowImeFocus(v);
+            if (!hasFocus) restoreWindowIme();
+            else if (v.isInTouchMode() && !imeActive) enableWindowImeFocus(v);
         });
-        edit.setOnTouchListener((v, ev) -> {
-            if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                enableWindowImeFocus(v);
-            }
-            return false;
-        });
+        edit.setOnClickListener(this::enableWindowImeFocus);
         edit.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH
                     || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
@@ -724,7 +733,7 @@ public final class SidebarAllAppsController {
                 if (clearSearchBtn != null) {
                     clearSearchBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
                 }
-                if (renderedSnapshot != null) {
+                if (windowOpen && panelPrepared && renderedSnapshot != null) {
                     renderSections(renderedSnapshot, q);
                 }
             }
@@ -773,20 +782,23 @@ public final class SidebarAllAppsController {
 
         panel.addView(topBar, topLp);
 
-        ScrollView scroll = new ScrollView(context);
+        ListView scroll = new ListView(context);
+        scroll.setDivider(null);
+        scroll.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
-        scroll.setOnTouchListener((v, ev) -> {
-            if (ev.getActionMasked() == MotionEvent.ACTION_MOVE && searchInput != null && searchInput.hasFocus()) {
-                hideKeyboardAndClearFocus();
+        scroll.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView view, int state) {
+                if (state == SCROLL_STATE_TOUCH_SCROLL && imeActive) hideKeyboardAndClearFocus();
             }
-            return false;
+
+            @Override public void onScroll(AbsListView view, int first, int visible, int total) { }
         });
         LinearLayout sections = new LinearLayout(context);
         sections.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(sections, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        this.bodyScrollView = scroll;
+        scroll.addHeaderView(sections, null, false);
+        scroll.setAdapter(appRows);
+        this.bodyList = scroll;
         this.sectionsContainer = sections;
 
         panel.addView(scroll, new LinearLayout.LayoutParams(
@@ -802,12 +814,15 @@ public final class SidebarAllAppsController {
                 && renderedSurfaceKind == currentSurfaceKind) {
             return;
         }
+        boolean resetScroll = !safeQuery.equals(renderedQuery);
         renderedSnapshot = snapshot;
         renderedQuery = safeQuery;
         renderedSurfaceKind = currentSurfaceKind;
 
-        LayoutSections sections = SidebarAllAppsModel.buildSections(
-            snapshot.apps, snapshot.recentOrder, snapshot.shortcuts, snapshot.pinnedSet, safeQuery);
+        LayoutSections sections = snapshot.sections.filter(safeQuery);
+        appRows.apps = sections.allApps;
+        appRows.notifyDataSetChanged();
+        if (resetScroll) bodyList.setSelection(0);
         sectionsContainer.removeAllViews();
 
         float density = context.getResources().getDisplayMetrics().density;
@@ -848,8 +863,6 @@ public final class SidebarAllAppsController {
             if (sectionsContainer.getChildCount() > 0) hLp.topMargin = Math.round(4f * density);
             hLp.bottomMargin = Math.round(5f * density);
             sectionsContainer.addView(allHeader, hLp);
-
-            sectionsContainer.addView(buildAppGrid(sections.allApps));
         }
     }
 
@@ -954,25 +967,64 @@ public final class SidebarAllAppsController {
         return tv;
     }
 
+    private final class AppRows extends BaseAdapter {
+        List<AppItem> apps = java.util.Collections.emptyList();
+
+        @Override public int getCount() { return (apps.size() + 2) / 3; }
+        @Override public AppItem getItem(int position) { return apps.get(position * 3); }
+        @Override public long getItemId(int position) { return position; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int position) { return false; }
+
+        @Override public View getView(int position, View recycled, ViewGroup parent) {
+            return bindAppRow(apps, position * 3, (LinearLayout) recycled);
+        }
+    }
+
     private LinearLayout buildAppGrid(List<AppItem> apps) {
-        float density = context.getResources().getDisplayMetrics().density;
         LinearLayout grid = new LinearLayout(context);
         grid.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < apps.size(); i += 3) {
-            LinearLayout row = new LinearLayout(context);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rowLp.bottomMargin = Math.round(7f * density);
-            for (int col = 0; col < 3; col++) {
-                int idx = i + col;
-                View cell = idx < apps.size() ? buildAppCell(apps.get(idx)) : new View(context);
-                row.addView(cell, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-            }
-            grid.addView(row, rowLp);
-        }
+        for (int i = 0; i < apps.size(); i += 3) grid.addView(bindAppRow(apps, i, null));
         return grid;
+    }
+
+    private LinearLayout bindAppRow(List<AppItem> apps, int start, LinearLayout row) {
+        float density = context.getResources().getDisplayMetrics().density;
+        if (row == null) {
+            row = new LinearLayout(context);
+            row.setPadding(0, 0, 0, Math.round(7f * density));
+            for (int col = 0; col < 3; col++) {
+                LinearLayout cell = createGridCellContainer();
+                cell.addView(createGridIconView(density), createGridIconLp());
+                cell.addView(createGridLabelView("", density), createGridLabelLp(density));
+                cell.setOnClickListener(v -> {
+                    if (!(v.getTag() instanceof AppItem item)) return;
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    hideKeyboardAndClearFocus();
+                    catalog.launchApp(v, item);
+                    dismissHostSidebar();
+                });
+                row.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+        }
+        for (int col = 0; col < 3; col++) {
+            LinearLayout cell = (LinearLayout) row.getChildAt(col);
+            ImageView icon = (ImageView) cell.getChildAt(0);
+            AppItem item = start + col < apps.size() ? apps.get(start + col) : null;
+            cell.setTag(item);
+            cell.setVisibility(item == null ? View.INVISIBLE : View.VISIBLE);
+            if (item == null) {
+                icon.setTag(null);
+                icon.setImageDrawable(null);
+                continue;
+            }
+            TextView label = (TextView) cell.getChildAt(1);
+            label.setText(item.label);
+            label.setTextColor(currentPalette.primaryText);
+            applyLabelShadow(label, density);
+            catalog.loadAppIconAsync(item, icon);
+        }
+        return row;
     }
 
     private LinearLayout buildShortcutGrid(List<ShortcutItem> items) {
@@ -996,28 +1048,11 @@ public final class SidebarAllAppsController {
         return grid;
     }
 
-    private View buildAppCell(AppItem item) {
-        float density = context.getResources().getDisplayMetrics().density;
-        LinearLayout cell = createGridCellContainer();
-        ImageView iconView = createGridIconView(density);
-        catalog.loadAppIconAsync(item, iconView);
-        TextView labelView = createGridLabelView(item.label, density);
-        cell.addView(iconView, createGridIconLp());
-        cell.addView(labelView, createGridLabelLp(density));
-        cell.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            hideKeyboardAndClearFocus();
-            catalog.launchApp(v, item);
-            dismissHostSidebar();
-        });
-        return cell;
-    }
-
     private View buildShortcutCell(ShortcutItem item) {
         float density = context.getResources().getDisplayMetrics().density;
         LinearLayout cell = createGridCellContainer();
         ImageView iconView = createGridIconView(density);
-        catalog.bindShortcutIcon(item, iconView, 0xFF3E4450);
+        catalog.bindShortcutIcon(item, iconView);
         TextView labelView = createGridLabelView(item.title, density);
         cell.addView(iconView, createGridIconLp());
         cell.addView(labelView, createGridLabelLp(density));
@@ -1408,55 +1443,50 @@ public final class SidebarAllAppsController {
         });
     }
 
+    private final Runnable showKeyboard = () -> {
+        if (!imeActive || !windowOpen || currentMode != Mode.ALL_APPS
+                || !searchInput.isShown() || !searchInput.requestFocus()) return;
+        InputMethodManager imm = searchInput.getContext().getSystemService(InputMethodManager.class);
+        if (imm != null) imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+    };
+
     private void enableWindowImeFocus(View focusTarget) {
-        if (windowRoot == null) return;
-        ViewGroup.LayoutParams rawLp = windowRoot.getLayoutParams();
-        if (rawLp instanceof WindowManager.LayoutParams lp) {
-            boolean changed = false;
-            if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) {
-                lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-                lp.flags &= ~WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
-                lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE;
-                changed = true;
-            }
-            if (changed) updateHostWindowLayout(lp);
+        if (!windowOpen || currentMode != Mode.ALL_APPS || windowRoot == null || !focusTarget.isShown()) return;
+        if (!imeActive && windowRoot.getLayoutParams() instanceof WindowManager.LayoutParams lp) {
+            originalImeFlags = lp.flags & IME_FLAGS;
+            originalSoftInputMode = lp.softInputMode;
+            imeActive = true;
+            lp.flags &= ~IME_FLAGS;
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE;
+            updateHostWindowLayout(lp);
         }
-        mainHandler.post(() -> {
-            if (focusTarget != null) {
-                focusTarget.requestFocus();
-                InputMethodManager imm = context.getSystemService(InputMethodManager.class);
-                if (imm != null) {
-                    imm.showSoftInput(focusTarget, InputMethodManager.SHOW_IMPLICIT);
-                }
-            }
-        });
+        mainHandler.removeCallbacks(showKeyboard);
+        mainHandler.post(showKeyboard);
     }
 
     private void hideKeyboardAndClearFocus() {
-        if (searchInput != null) {
+        if (imeActive && searchInput != null && searchInput.getWindowToken() != null) {
             InputMethodManager imm = context.getSystemService(InputMethodManager.class);
-            if (imm != null) {
-                imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
-            }
-            searchInput.clearFocus();
+            if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
         }
-        restoreWindowNotFocusable();
+        if (searchInput != null && searchInput.hasFocus()) searchInput.clearFocus();
+        restoreWindowIme();
     }
 
-    private void restoreWindowNotFocusable() {
-        if (windowRoot == null) return;
-        ViewGroup.LayoutParams rawLp = windowRoot.getLayoutParams();
-        if (rawLp instanceof WindowManager.LayoutParams lp) {
-            if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) {
-                lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-                updateHostWindowLayout(lp);
-            }
+    private void restoreWindowIme() {
+        mainHandler.removeCallbacks(showKeyboard);
+        if (!imeActive) return;
+        imeActive = false;
+        if (windowRoot != null && windowRoot.getLayoutParams() instanceof WindowManager.LayoutParams lp) {
+            lp.flags = (lp.flags & ~IME_FLAGS) | originalImeFlags;
+            lp.softInputMode = originalSoftInputMode;
+            updateHostWindowLayout(lp);
         }
     }
 
     private void updateHostWindowLayout(WindowManager.LayoutParams lp) {
-        if (windowRoot == null || lp == null) return;
+        if (windowRoot == null || !windowRoot.isAttachedToWindow() || lp == null) return;
         try {
             if (dockManager != null) {
                 XposedHelpers.callMethod(dockManager, "Z1", windowRoot, lp);

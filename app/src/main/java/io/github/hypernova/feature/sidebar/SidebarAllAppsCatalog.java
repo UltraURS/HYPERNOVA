@@ -28,9 +28,11 @@ import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.PinnedSet;
 import io.github.hypernova.feature.sidebar.SidebarAllAppsModel.ShortcutItem;
 import io.github.hypernova.hook.HookLog;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +50,7 @@ public final class SidebarAllAppsCatalog {
         public final List<AppItem> apps;
         public final List<AppKey> recentOrder;
         public final List<ShortcutItem> shortcuts;
+        public final SidebarAllAppsModel.LayoutSections sections;
 
         public Snapshot(
                 PinnedSet pinnedSet,
@@ -58,6 +61,7 @@ public final class SidebarAllAppsCatalog {
             this.apps = apps;
             this.recentOrder = recentOrder;
             this.shortcuts = shortcuts;
+            this.sections = SidebarAllAppsModel.buildSections(apps, recentOrder, shortcuts, pinnedSet, "");
         }
     }
 
@@ -71,11 +75,26 @@ public final class SidebarAllAppsCatalog {
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "hypernova-sidebar-catalog");
         t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
-    private final LruCache<String, Drawable> iconCache = new LruCache<>(160);
-    private volatile Snapshot latestSnapshot;
-    private volatile long lastLoadUptimeMs;
+    private final ExecutorService iconExecutor = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "hypernova-sidebar-icon");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+    // Callbacks, pending icon bindings and ImageViews belong to the main thread.
+    private final LruCache<AppKey, Drawable> iconCache = new LruCache<>(160);
+    private final LruCache<String, Drawable> shortcutIcons = new LruCache<>(32);
+    private final ArrayDeque<Runnable> iconBinds = new ArrayDeque<>();
+    private final Map<AppKey, List<ImageView>> pendingIcons = new HashMap<>();
+    private final List<LoadCallback> callbacks = new ArrayList<>();
+    private boolean loading;
+    private Snapshot latestSnapshot;
+    private long lastScanMs;
+    private Map<Integer, List<String>> lastHidden;
+    private Set<String> lastAllowed;
 
     public SidebarAllAppsCatalog(Context context, ClassLoader hostLoader) {
         this.appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
@@ -86,49 +105,90 @@ public final class SidebarAllAppsCatalog {
         return latestSnapshot;
     }
 
-    public void loadAsync(boolean forceRefresh, LoadCallback callback) {
-        long now = android.os.SystemClock.uptimeMillis();
-        Snapshot cached = latestSnapshot;
-        if (!forceRefresh && cached != null && now - lastLoadUptimeMs < 2500L) {
-            if (callback != null) mainHandler.post(() -> callback.onLoaded(cached));
-            return;
-        }
+    public void loadAsync(LoadCallback callback) {
+        if (callback != null) callbacks.add(callback);
+        if (loading) return;
+        loading = true;
+        Snapshot previous = latestSnapshot;
         executor.execute(() -> {
-            Snapshot snapshot = buildSnapshot();
-            latestSnapshot = snapshot;
-            lastLoadUptimeMs = android.os.SystemClock.uptimeMillis();
-            if (callback != null) {
-                mainHandler.post(() -> callback.onLoaded(snapshot));
+            try {
+                Snapshot next = buildSnapshot(previous);
+                mainHandler.post(() -> publish(next));
+            } catch (Throwable t) {
+                HookLog.error("sidebarCatalogScan", t);
+                mainHandler.post(() -> publish(previous));
             }
         });
+    }
+
+    private void publish(Snapshot next) {
+        loading = false;
+        latestSnapshot = next;
+        List<LoadCallback> waiting = new ArrayList<>(callbacks);
+        callbacks.clear();
+        if (next != null) {
+            for (AppItem item : next.sections.recommendedApps) loadAppIconAsync(item, null);
+            List<AppItem> apps = next.sections.allApps;
+            for (int i = 0; i < Math.min(12, apps.size()); i++) loadAppIconAsync(apps.get(i), null);
+        }
+        for (LoadCallback callback : waiting) {
+            try {
+                callback.onLoaded(next);
+            } catch (Throwable t) {
+                HookLog.error("sidebarCatalogRender", t);
+            }
+        }
     }
 
     public void loadAppIconAsync(AppItem item, ImageView target) {
-        if (item == null || target == null) return;
-        String cacheKey = item.packageName + "#" + item.userId;
-        Drawable cached = iconCache.get(cacheKey);
-        if (cached != null) {
-            target.setImageDrawable(cached);
+        AppKey key = item.key();
+        Drawable cached = iconCache.get(key);
+        if (target != null) {
+            if (key.equals(target.getTag()) && target.getDrawable() != null) return;
+            target.setTag(key);
+            target.setImageDrawable(copyIcon(cached));
+        }
+        if (cached != null) return;
+        List<ImageView> waiting = pendingIcons.get(key);
+        if (waiting != null) {
+            if (target != null && !waiting.contains(target)) waiting.add(target);
             return;
         }
-        target.setTag(cacheKey);
-        target.setImageDrawable(null);
-        executor.execute(() -> {
-            Drawable loaded = loadAppIconSync(item);
-            if (loaded != null) {
-                iconCache.put(cacheKey, loaded);
-                mainHandler.post(() -> {
-                    if (cacheKey.equals(target.getTag())) {
-                        target.setImageDrawable(loaded);
-                    }
-                });
-            }
+        List<ImageView> targets = new ArrayList<>();
+        if (target != null) targets.add(target);
+        pendingIcons.put(key, targets);
+        iconExecutor.execute(() -> {
+            Drawable icon = loadAppIconSync(item);
+            mainHandler.post(() -> {
+                pendingIcons.remove(key);
+                if (icon == null) return;
+                iconCache.put(key, icon);
+                for (ImageView view : targets) {
+                    if (!key.equals(view.getTag())) continue;
+                    iconBinds.add(() -> {
+                        if (key.equals(view.getTag())) view.setImageDrawable(copyIcon(icon));
+                    });
+                    if (iconBinds.size() == 1) scheduleIconBinds();
+                }
+            });
         });
     }
 
-    public void bindShortcutIcon(ShortcutItem item, ImageView target, int defaultBgColor) {
+    private void scheduleIconBinds() {
+        android.view.Choreographer.getInstance().postFrameCallback(time -> {
+            for (int i = 0; i < 4 && !iconBinds.isEmpty(); i++) iconBinds.remove().run();
+            if (!iconBinds.isEmpty()) scheduleIconBinds();
+        });
+    }
+
+    private Drawable copyIcon(Drawable icon) {
+        Drawable.ConstantState state = icon != null ? icon.getConstantState() : null;
+        return state != null ? state.newDrawable(appContext.getResources()) : icon;
+    }
+
+    public void bindShortcutIcon(ShortcutItem item, ImageView target) {
         if (item == null || target == null) return;
-        Drawable fallback = loadFallbackShortcutDrawable(item, defaultBgColor);
+        Drawable fallback = copyIcon(shortcutIcons.get(item.packageName));
         boolean loadedByHost = false;
         if (!item.iconUri.isEmpty()) {
             try {
@@ -231,15 +291,30 @@ public final class SidebarAllAppsCatalog {
         }
     }
 
-    private Snapshot buildSnapshot() {
-        List<String> rawPinned = loadPinnedStrings();
-        PinnedSet pinnedSet = SidebarAllAppsModel.parsePinnedEntries(rawPinned);
-        Set<String> freeformAllowed = loadFreeformAllowedPackages();
-        Map<Integer, List<String>> hiddenMap = loadHiddenPackagesMap();
-        List<AppItem> apps = loadLaunchableFreeformApps(freeformAllowed, hiddenMap);
-        List<AppKey> recentOrder = loadRecentOrder();
-        List<ShortcutItem> shortcuts = loadQuickShortcuts();
-        return new Snapshot(pinnedSet, apps, recentOrder, shortcuts);
+    private Snapshot buildSnapshot(Snapshot previous) {
+        PinnedSet pinned = SidebarAllAppsModel.parsePinnedEntries(loadPinnedStrings());
+        Set<String> allowed = loadFreeformAllowedPackages();
+        Map<Integer, List<String>> hidden = loadHiddenPackagesMap();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (previous != null && !previous.apps.isEmpty() && now - lastScanMs < 30_000L
+                && allowed.equals(lastAllowed) && hidden.equals(lastHidden)) {
+            List<AppKey> recent = loadRecentOrder(previous.recentOrder);
+            if (pinned.appKeys.equals(previous.pinnedSet.appKeys)
+                    && pinned.shortcutIds.equals(previous.pinnedSet.shortcutIds)
+                    && pinned.shortcutTitles.equals(previous.pinnedSet.shortcutTitles)
+                    && recent.equals(previous.recentOrder) && !previous.shortcuts.isEmpty()) {
+                return previous;
+            }
+            return new Snapshot(pinned, previous.apps, recent,
+                previous.shortcuts.isEmpty() ? loadQuickShortcuts() : previous.shortcuts);
+        }
+        Snapshot result = new Snapshot(pinned, loadLaunchableFreeformApps(allowed, hidden),
+            loadRecentOrder(null), loadQuickShortcuts());
+        lastScanMs = now;
+        lastAllowed = allowed;
+        lastHidden = new HashMap<>();
+        hidden.forEach((user, packages) -> lastHidden.put(user, packages == null ? null : new ArrayList<>(packages)));
+        return result;
     }
 
     @SuppressWarnings("unchecked")
@@ -359,7 +434,7 @@ public final class SidebarAllAppsCatalog {
     }
 
     @SuppressWarnings("deprecation")
-    private List<AppKey> loadRecentOrder() {
+    private List<AppKey> loadRecentOrder(List<AppKey> fallback) {
         List<AppKey> out = new ArrayList<>();
         Set<AppKey> seen = new HashSet<>();
         try {
@@ -384,6 +459,11 @@ public final class SidebarAllAppsCatalog {
                 }
             }
         } catch (Throwable ignored) {
+        }
+
+        if (fallback != null) {
+            for (AppKey key : fallback) if (seen.add(key)) out.add(key);
+            return out;
         }
 
         try {
@@ -431,7 +511,11 @@ public final class SidebarAllAppsCatalog {
                 String pkg = asString(XposedHelpers.getObjectField(info, "g"));
                 String displayTitle = !title.isEmpty() ? title : name;
                 if (displayTitle.isEmpty()) continue;
-                out.add(new ShortcutItem(id, displayTitle, pkg, iconUri, model));
+                ShortcutItem item = new ShortcutItem(id, displayTitle, pkg, iconUri, model);
+                if (shortcutIcons.get(pkg) == null) {
+                    shortcutIcons.put(pkg, loadFallbackShortcutDrawable(item, 0xFF3E4450));
+                }
+                out.add(item);
             }
         } catch (Throwable t) {
             HookLog.error("sidebarCatalogShortcuts", t);

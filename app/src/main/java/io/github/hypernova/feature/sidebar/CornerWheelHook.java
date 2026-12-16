@@ -2,6 +2,7 @@ package io.github.hypernova.feature.sidebar;
 
 import android.app.KeyguardManager;
 import android.content.Context;
+import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.util.DisplayMetrics;
@@ -14,12 +15,15 @@ import io.github.hypernova.feature.sidebar.CornerSwipeTrigger.Decision;
 import io.github.hypernova.hook.HookLog;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Installs portrait/landscape bottom-corner diagonal swipe detection across com.miui.home surfaces:
  * SuperDraglayer (home screen), NavStubView (in-app bottom edge), and GestureStubView (lower side edges).
  */
 public final class CornerWheelHook {
+    private static final String SESSION = "hypernova_corner_session";
+    private static final String STALE_REGION = "hypernova_corner_stale_region";
     private static boolean installed;
 
     private CornerWheelHook() { }
@@ -52,17 +56,17 @@ public final class CornerWheelHook {
             loader,
             "com.miui.home.launcher.SuperDraglayer",
             "dispatchTouchEvent",
-            new SurfaceSession(appContext, overlay, false, true, false, portraitEnabled, landscapeEnabled));
+            () -> new SurfaceSession(appContext, overlay, false, true, false, portraitEnabled, landscapeEnabled));
         hookedAny |= hookSurface(
             loader,
             "com.miui.home.recents.NavStubView",
             "onTouchEvent",
-            new SurfaceSession(appContext, overlay, true, false, false, portraitEnabled, landscapeEnabled));
+            () -> new SurfaceSession(appContext, overlay, true, false, false, portraitEnabled, landscapeEnabled));
         hookedAny |= hookSurface(
             loader,
             "com.miui.home.recents.GestureStubView",
             "onTouchEvent",
-            new SurfaceSession(appContext, overlay, false, false, true, portraitEnabled, landscapeEnabled));
+            () -> new SurfaceSession(appContext, overlay, false, false, true, portraitEnabled, landscapeEnabled));
         if (landscapeEnabled) {
             hookLandscapeTouchableRegions(appContext, loader);
         }
@@ -126,7 +130,7 @@ public final class CornerWheelHook {
             int viewH = navView.getHeight();
             if (viewW <= 0 || viewH <= 0) return;
 
-            int[] dims = resolveScreenDimensions(wm, appContext);
+            int[] dims = resolveScreenDimensions(navView, wm, appContext);
             if (!CornerSwipeTrigger.isLandscape(dims[0], dims[1])) return;
             if (isBooleanFieldTrue(navView, "mUseEmptyTouchableRegion")
                     || isBooleanFieldTrue(navView, "mKeepHidden")
@@ -136,7 +140,7 @@ public final class CornerWheelHook {
             }
 
             Region region = readTouchableRegion(compat);
-            if (region == null) return;
+            if (!canExtend(navView, region, true, dims)) return;
             float density = appContext.getResources().getDisplayMetrics().density;
             int spanPx = Math.max(1, Math.min(viewW / 4, Math.round(CornerSwipeTrigger.LANDSCAPE_RIM_SPAN_DP * density)));
             int thickPx = Math.max(1, Math.min(viewH, Math.round(CornerSwipeTrigger.LANDSCAPE_RIM_THICKNESS_DP * density)));
@@ -156,16 +160,17 @@ public final class CornerWheelHook {
             int viewH = stubView.getHeight();
             if (viewW <= 0 || viewH <= 0) return;
 
-            int[] dims = resolveScreenDimensions(wm, appContext);
+            int[] dims = resolveScreenDimensions(stubView, wm, appContext);
             if (!CornerSwipeTrigger.isLandscape(dims[0], dims[1])) return;
             if (!isBooleanFieldTrue(stubView, "mTouchable") || !isDeviceUnlocked(km, stubView)) return;
 
             Region region = readTouchableRegion(compat);
-            if (region == null || region.isEmpty()) return;
+            if (!canExtend(stubView, region, false, dims)) return;
             float density = appContext.getResources().getDisplayMetrics().density;
             int spanPx = Math.max(1, Math.min(viewH / 4, Math.round(CornerSwipeTrigger.LANDSCAPE_RIM_SPAN_DP * density)));
             int thickPx = Math.max(1, Math.min(viewW, Math.round(CornerSwipeTrigger.LANDSCAPE_RIM_THICKNESS_DP * density)));
             int pos = XposedHelpers.getIntField(stubView, "mGestureStubPos");
+            if (pos != 0 && pos != 1) return;
             int top = Math.max(0, viewH - spanPx);
             if (pos == 0) {
                 region.op(0, top, thickPx, viewH, Region.Op.UNION);
@@ -175,6 +180,28 @@ public final class CornerWheelHook {
         } catch (Throwable t) {
             HookLog.error("cornerWheelGestureRegion", t);
         }
+    }
+
+    private static boolean canExtend(View view, Region region, boolean bottom, int[] dims) {
+        if (region == null) return false;
+        int width = view.getWidth(), height = view.getHeight();
+        boolean valid = CornerSwipeTrigger.canExtendRegion(region.isEmpty(), bottom, dims[0], dims[1], width, height)
+            && !region.quickReject(0, 0, width, height);
+        if (region.isEmpty()) return false;
+        boolean stale = Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(view, STALE_REGION));
+        if (valid && stale) XposedHelpers.removeAdditionalInstanceField(view, STALE_REGION);
+        if (!valid && !stale && view.isAttachedToWindow()) {
+            // Let the host recompute its own insets once after rotation. Never force-enable a stub.
+            XposedHelpers.setAdditionalInstanceField(view, STALE_REGION, true);
+            HookLog.info("cornerWheel stale region " + view.getClass().getSimpleName()
+                + " window=" + width + "x" + height + " display=" + dims[0] + "x" + dims[1]);
+            view.postOnAnimation(() -> {
+                if (view.isAttachedToWindow() && XposedHelpers.getAdditionalInstanceField(view, STALE_REGION) != null) {
+                    view.requestApplyInsets();
+                }
+            });
+        }
+        return valid;
     }
 
     private static Region readTouchableRegion(Object compat) {
@@ -193,7 +220,7 @@ public final class CornerWheelHook {
     }
 
     private static boolean hookSurface(
-            ClassLoader loader, String className, String methodName, SurfaceSession session) {
+            ClassLoader loader, String className, String methodName, Supplier<SurfaceSession> factory) {
         Class<?> cls = XposedHelpers.findClassIfExists(className, loader);
         if (cls == null) {
             HookLog.info("cornerWheel skipped missing class " + className);
@@ -203,10 +230,18 @@ public final class CornerWheelHook {
             XposedHelpers.findAndHookMethod(cls, methodName, MotionEvent.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!(param.thisObject instanceof View view) || !(param.args[0] instanceof MotionEvent ev)) return;
+                    SurfaceSession session = (SurfaceSession) XposedHelpers.getAdditionalInstanceField(view, SESSION);
                     try {
-                        session.onTouchEvent(param);
+                        if (session == null) {
+                            if (ev.getActionMasked() != MotionEvent.ACTION_DOWN) return;
+                            session = factory.get();
+                            XposedHelpers.setAdditionalInstanceField(view, SESSION, session);
+                            view.addOnAttachStateChangeListener(session);
+                        }
+                        session.onTouchEvent(param, view, ev);
                     } catch (Throwable t) {
-                        session.emergencyAbort();
+                        if (session != null) session.emergencyAbort();
                         HookLog.error("cornerWheel:" + cls.getSimpleName(), t);
                     }
                 }
@@ -219,7 +254,7 @@ public final class CornerWheelHook {
     }
 
     /** Per-surface gesture tracker running strictly on its host view's owning thread. */
-    private static final class SurfaceSession {
+    private static final class SurfaceSession implements View.OnAttachStateChangeListener {
         private final Context appContext;
         private final WindowManager windowManager;
         private final KeyguardManager keyguardManager;
@@ -233,7 +268,9 @@ public final class CornerWheelHook {
         private final CornerSwipeTrigger trigger = new CornerSwipeTrigger();
         private final List<MotionEvent> bufferedEvents = new ArrayList<>();
 
-        private Object activeView;
+        private boolean tracking;
+        private int rotation;
+        private Object wheelOwner;
         private boolean replaying;
         private boolean consumedUntilUp;
         private int trackedScreenW;
@@ -259,24 +296,34 @@ public final class CornerWheelHook {
             this.landscapeEnabled = landscapeEnabled;
         }
 
-        void emergencyAbort() {
-            resetStream();
-            overlay.dismissAnimated();
+        @Override public void onViewAttachedToWindow(View view) { }
+
+        @Override public void onViewDetachedFromWindow(View view) {
+            emergencyAbort();
         }
 
-        void onTouchEvent(XC_MethodHook.MethodHookParam param) {
-            if (replaying) return;
-            Object rawArg = param.args != null && param.args.length > 0 ? param.args[0] : null;
-            if (!(rawArg instanceof MotionEvent ev)) return;
+        void emergencyAbort() {
+            if (wheelOwner != null) overlay.dismissAnimated(wheelOwner);
+            resetStream();
+        }
 
-            Object view = param.thisObject;
+        void onTouchEvent(XC_MethodHook.MethodHookParam param, View view, MotionEvent ev) {
+            if (replaying) return;
             int action = ev.getActionMasked();
 
             if (action == MotionEvent.ACTION_DOWN) {
                 handleDown(param, view, ev);
                 return;
             }
-            if (view != activeView) return;
+            if (!tracking) return;
+
+            if (!consumedUntilUp && action != MotionEvent.ACTION_CANCEL
+                    && (view.getDisplay() == null || rotation != view.getDisplay().getRotation())) {
+                // Do not feed coordinates from the previous rotation into the new host layout.
+                if (passthruArming && wheelOwner == null) cancelPassthruViewGesture(view, ev);
+                emergencyAbort();
+                tracking = consumedUntilUp = true;
+            }
 
             if (consumedUntilUp) {
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -291,7 +338,7 @@ public final class CornerWheelHook {
                 case MotionEvent.ACTION_MOVE -> handleMove(param, view, ev);
                 case MotionEvent.ACTION_POINTER_UP -> handlePointerUp(param, view, ev);
                 case MotionEvent.ACTION_UP -> handleUp(param, view, ev);
-                case MotionEvent.ACTION_CANCEL -> handleCancel(param, view);
+                case MotionEvent.ACTION_CANCEL -> handleCancel(param);
                 default -> {
                     if (trigger.state() == CornerSwipeTrigger.State.ACTIVE) {
                         param.setResult(true);
@@ -300,14 +347,20 @@ public final class CornerWheelHook {
             }
         }
 
-        private void handleDown(XC_MethodHook.MethodHookParam param, Object view, MotionEvent ev) {
-            resetStream();
-
-            int[] dims = resolveScreenDimensions(windowManager, appContext);
+        private void handleDown(XC_MethodHook.MethodHookParam param, View view, MotionEvent ev) {
+            emergencyAbort();
+            if (!view.isAttachedToWindow() || view.getDisplay() == null) return;
+            rotation = view.getDisplay().getRotation();
+            int[] dims = resolveScreenDimensions(view, windowManager, appContext);
             trackedScreenW = dims[0];
             trackedScreenH = dims[1];
             trackedDensity = appContext.getResources().getDisplayMetrics().density;
             float hotHeightPx = navStub ? readHotSpaceHeight(view) : 0f;
+            if (CornerSwipeTrigger.detectCorner(ev.getRawX(), ev.getRawY(), trackedScreenW, trackedScreenH,
+                    trackedDensity, hotHeightPx, portraitEnabled, landscapeEnabled) == null) return;
+            if (navStub && (isBooleanFieldTrue(view, "mDisableTouch") || isBooleanFieldTrue(view, "mKeepHidden")
+                    || isBooleanFieldTrue(view, "mUseEmptyTouchableRegion"))) return;
+            if (sideStrip && !isBooleanFieldTrue(view, "mTouchable")) return;
             boolean unlocked = isDeviceUnlocked(keyguardManager, view);
 
             Decision decision = trigger.onDown(
@@ -323,7 +376,7 @@ public final class CornerWheelHook {
                 unlocked,
                 sideStrip);
             if (decision == Decision.BUFFER_ARMING) {
-                activeView = view;
+                tracking = true;
                 if (!passthruArming) {
                     bufferedEvents.add(MotionEvent.obtain(ev));
                     param.setResult(true);
@@ -336,7 +389,8 @@ public final class CornerWheelHook {
             if (decision == Decision.ABANDON_REPLAY) {
                 abandonArming(view);
             } else if (decision == Decision.CANCEL_WHEEL) {
-                overlay.dismissAnimated();
+                overlay.dismissAnimated(wheelOwner);
+                wheelOwner = null;
                 recycleBuffered();
                 consumedUntilUp = true;
                 param.setResult(true);
@@ -344,6 +398,11 @@ public final class CornerWheelHook {
         }
 
         private void handleMove(XC_MethodHook.MethodHookParam param, Object view, MotionEvent ev) {
+            if (!bufferedEvents.isEmpty() && CornerSwipeTrigger.bufferExpired(
+                    bufferedEvents.size(), ev.getEventTime() - ev.getDownTime())) {
+                abandonArming(view);
+                return;
+            }
             Decision decision = trigger.onMove(ev.getPointerId(0), ev.getRawX(), ev.getRawY());
             switch (decision) {
                 case BUFFER_ARMING -> {
@@ -359,8 +418,9 @@ public final class CornerWheelHook {
                     } else {
                         recycleBuffered();
                     }
+                    wheelOwner = new Object();
                     overlay.show(
-                        trigger.corner(),
+                        wheelOwner, trigger.corner(),
                         trackedScreenW,
                         trackedScreenH,
                         trackedDensity,
@@ -369,7 +429,7 @@ public final class CornerWheelHook {
                     param.setResult(true);
                 }
                 case UPDATE_WHEEL -> {
-                    overlay.updatePointer(ev.getRawX(), ev.getRawY());
+                    overlay.updatePointer(wheelOwner, ev.getRawX(), ev.getRawY());
                     param.setResult(true);
                 }
                 default -> {
@@ -383,9 +443,9 @@ public final class CornerWheelHook {
             if (decision == Decision.ABANDON_REPLAY) {
                 abandonArming(view);
             } else if (decision == Decision.RELEASE_WHEEL) {
-                overlay.releaseAndExecute(ev.getRawX(), ev.getRawY());
+                overlay.releaseAndExecute(wheelOwner, ev.getRawX(), ev.getRawY());
                 resetStream();
-                consumedUntilUp = ev.getPointerCount() > 1;
+                tracking = consumedUntilUp = ev.getPointerCount() > 1;
                 param.setResult(true);
             }
         }
@@ -395,7 +455,7 @@ public final class CornerWheelHook {
             if (decision == Decision.ABANDON_REPLAY) {
                 abandonArming(view);
             } else if (decision == Decision.RELEASE_WHEEL) {
-                overlay.releaseAndExecute(ev.getRawX(), ev.getRawY());
+                overlay.releaseAndExecute(wheelOwner, ev.getRawX(), ev.getRawY());
                 resetStream();
                 param.setResult(true);
             } else {
@@ -403,17 +463,13 @@ public final class CornerWheelHook {
             }
         }
 
-        private void handleCancel(XC_MethodHook.MethodHookParam param, Object view) {
+        private void handleCancel(XC_MethodHook.MethodHookParam param) {
             Decision decision = trigger.onCancel();
-            if (decision == Decision.ABANDON_REPLAY) {
-                abandonArming(view);
-            } else if (decision == Decision.CANCEL_WHEEL) {
-                overlay.dismissAnimated();
-                resetStream();
+            // Only the desktop received DOWN while arming. It needs the real CANCEL.
+            if (decision == Decision.CANCEL_WHEEL || (decision == Decision.DISCARD_BUFFER && !passthruArming)) {
                 param.setResult(true);
-            } else {
-                resetStream();
             }
+            emergencyAbort();
         }
 
         private void abandonArming(Object view) {
@@ -434,7 +490,7 @@ public final class CornerWheelHook {
             } else {
                 recycleBuffered();
             }
-            activeView = null;
+            resetStream();
         }
 
         private void cancelPassthruViewGesture(Object view, MotionEvent ev) {
@@ -464,7 +520,8 @@ public final class CornerWheelHook {
         private void resetStream() {
             trigger.reset();
             recycleBuffered();
-            activeView = null;
+            tracking = false;
+            wheelOwner = null;
             consumedUntilUp = false;
         }
 
@@ -474,7 +531,13 @@ public final class CornerWheelHook {
         }
     }
 
-    private static int[] resolveScreenDimensions(WindowManager windowManager, Context appContext) {
+    @SuppressWarnings("deprecation")
+    private static int[] resolveScreenDimensions(View view, WindowManager windowManager, Context appContext) {
+        if (view.getDisplay() != null) {
+            Point size = new Point();
+            view.getDisplay().getRealSize(size);
+            if (size.x > 0 && size.y > 0) return new int[] { size.x, size.y };
+        }
         if (windowManager != null) {
             try {
                 Rect bounds = windowManager.getMaximumWindowMetrics().getBounds();
@@ -489,7 +552,8 @@ public final class CornerWheelHook {
     }
 
     private static boolean isDeviceUnlocked(KeyguardManager keyguardManager, Object view) {
-        if (keyguardManager != null && keyguardManager.isKeyguardLocked()) return false;
+        // NavStubView refreshes its cached field only after it receives a native DOWN.
+        if (keyguardManager != null) return !keyguardManager.isKeyguardLocked();
         try {
             if (XposedHelpers.getBooleanField(view, "mIsKeyguardLocked")) return false;
         } catch (Throwable ignored) {

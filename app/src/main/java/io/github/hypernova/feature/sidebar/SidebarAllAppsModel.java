@@ -113,16 +113,33 @@ public final class SidebarAllAppsModel {
         public final List<AppItem> recommendedApps;
         public final List<ShortcutItem> quickFunctions;
         public final List<AppItem> allApps;
+        private final List<AppItem> sortedApps;
 
-        public LayoutSections(
+        private LayoutSections(
                 boolean searching,
                 List<AppItem> recommendedApps,
                 List<ShortcutItem> quickFunctions,
-                List<AppItem> allApps) {
+                List<AppItem> allApps,
+                List<AppItem> sortedApps) {
             this.searching = searching;
             this.recommendedApps = Collections.unmodifiableList(recommendedApps);
             this.quickFunctions = Collections.unmodifiableList(quickFunctions);
             this.allApps = Collections.unmodifiableList(allApps);
+            this.sortedApps = sortedApps;
+        }
+
+        public LayoutSections filter(String query) {
+            String needle = query != null ? query.trim().toLowerCase(Locale.ROOT) : "";
+            if (needle.isEmpty()) return this;
+            List<AppItem> apps = new ArrayList<>();
+            for (AppItem app : sortedApps) {
+                if (matchesQuery(app.label, app.packageName, needle)) apps.add(app);
+            }
+            List<ShortcutItem> shortcuts = new ArrayList<>();
+            for (ShortcutItem item : quickFunctions) {
+                if (matchesQuery(item.title, item.packageName, needle)) shortcuts.add(item);
+            }
+            return new LayoutSections(true, Collections.emptyList(), shortcuts, apps, apps);
         }
 
         public boolean isEmpty() {
@@ -206,9 +223,6 @@ public final class SidebarAllAppsModel {
             PinnedSet pinnedSet,
             String query) {
         PinnedSet pinned = pinnedSet != null ? pinnedSet : new PinnedSet();
-        String needle = query != null ? query.trim().toLowerCase(Locale.ROOT) : "";
-        boolean searching = !needle.isEmpty();
-
         Map<AppKey, AppItem> unpinnedByKey = new HashMap<>();
         List<AppItem> unpinnedApps = new ArrayList<>();
         if (rawApps != null) {
@@ -231,7 +245,6 @@ public final class SidebarAllAppsModel {
                 if (pinned.isShortcutPinned(item.id, item.packageName, item.title)) continue;
                 String dedupKey = item.id.isEmpty() ? (item.packageName + "|" + item.title) : item.id;
                 if (!seenIds.add(dedupKey)) continue;
-                if (searching && !matchesQuery(item.title, item.packageName, needle)) continue;
                 shortcuts.add(item);
             }
         }
@@ -245,17 +258,7 @@ public final class SidebarAllAppsModel {
             return cmp != 0 ? cmp : Integer.compare(a.userId, b.userId);
         };
 
-        if (searching) {
-            List<AppItem> filteredApps = new ArrayList<>();
-            for (AppItem app : unpinnedApps) {
-                if (matchesQuery(app.label, app.packageName, needle)) {
-                    filteredApps.add(app);
-                }
-            }
-            filteredApps.sort(byName);
-            return new LayoutSections(true, Collections.emptyList(), shortcuts, filteredApps);
-        }
-
+        unpinnedApps.sort(byName);
         List<AppItem> recommended = new ArrayList<>(MAX_RECOMMENDED_APPS);
         Set<AppKey> recommendedKeys = new HashSet<>();
         if (recentOrder != null) {
@@ -275,8 +278,7 @@ public final class SidebarAllAppsModel {
                 remainingApps.add(app);
             }
         }
-        remainingApps.sort(byName);
-        return new LayoutSections(false, recommended, shortcuts, remainingApps);
+        return new LayoutSections(false, recommended, shortcuts, remainingApps, unpinnedApps).filter(query);
     }
 
     private static boolean matchesQuery(String label, String packageName, String lowerNeedle) {

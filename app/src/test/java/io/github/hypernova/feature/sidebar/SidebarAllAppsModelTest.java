@@ -61,6 +61,25 @@ public class SidebarAllAppsModelTest {
         assertFalse(pinned.isShortcutPinned("132", "com.eg.android.AlipayGphone", "扫一扫"));
     }
 
+    @Test public void cachedSearchPreservesOrderAcrossRecommendationsAndClearing() {
+        AppItem recent = new AppItem("demo.beta", ".Main", "Beta", 101, 0);
+        AppItem other = new AppItem("demo.alpha", ".Main", "Alpha", 102, 0);
+        AppItem hidden = new AppItem("demo.fixed", ".Main", "Fixed", 103, 0);
+        ShortcutItem shortcut = new ShortcutItem("1", "扫码", "demo.scan", "", null);
+        LayoutSections browse = SidebarAllAppsModel.buildSections(
+            List.of(recent, other, hidden, other), List.of(recent.key()), List.of(shortcut),
+            SidebarAllAppsModel.parsePinnedEntries(List.of("demo.fixed,,103")), "");
+        LayoutSections results = browse.filter("  DEMO  ");
+        assertEquals(List.of(other, recent), results.allApps);
+        assertEquals(List.of(shortcut), results.quickFunctions);
+        assertTrue(results.recommendedApps.isEmpty());
+        assertTrue(browse.filter("fixed").isEmpty());
+        assertEquals(List.of(shortcut), browse.filter("码").quickFunctions);
+        assertSame(browse, browse.filter("  "));
+        assertEquals(List.of(recent), browse.recommendedApps);
+        assertEquals(List.of(other), browse.allApps);
+    }
+
     @Test public void placesRecentUnpinnedInRecommendedAndSortsRemainderByName() {
         PinnedSet pinned = SidebarAllAppsModel.parsePinnedEntries(List.of("com.pinned.app,,1001"));
         List<AppItem> apps = Arrays.asList(

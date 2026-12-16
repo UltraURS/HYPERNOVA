@@ -185,7 +185,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                             if (hideTrigger) SidebarTriggerHook.install(loader);
                             if (sidebar) SidebarPanelHook.install(loader);
                             if (swipeClose) SidebarSwipeHook.install(loader);
-                            if (sidebarExpand) io.github.hypernova.feature.sidebar.SidebarExpandHook.install(loader);
+                            if (sidebarExpand) io.github.hypernova.feature.sidebar.SidebarExpandHook.install(context, loader);
                         });
                     } catch (Throwable error) { HookLog.error(packageName, error); }
                 };

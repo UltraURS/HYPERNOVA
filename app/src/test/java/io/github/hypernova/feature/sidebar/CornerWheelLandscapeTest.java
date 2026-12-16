@@ -16,6 +16,37 @@ public class CornerWheelLandscapeTest {
     private static final int LAND_H = 1080;
     private static final float DENSITY = 2.75f;
 
+    @Test public void neverExtendsEmptyOrStaleGestureWindows() {
+        assertFalse(CornerSwipeTrigger.canExtendRegion(true, true, LAND_W, LAND_H, LAND_W, 60));
+        assertFalse(CornerSwipeTrigger.canExtendRegion(true, false, LAND_W, LAND_H, 60, LAND_H));
+        assertFalse(CornerSwipeTrigger.canExtendRegion(false, true, LAND_W, LAND_H, LAND_H, 60));
+        assertFalse(CornerSwipeTrigger.canExtendRegion(false, false, LAND_W, LAND_H, 60, LAND_W));
+        assertFalse(CornerSwipeTrigger.canExtendRegion(false, true, LAND_H, LAND_W, LAND_H, 60));
+        assertTrue(CornerSwipeTrigger.canExtendRegion(false, true, LAND_W, LAND_H, LAND_W, 60));
+        assertTrue(CornerSwipeTrigger.canExtendRegion(false, false, LAND_W, LAND_H, 60, LAND_H));
+    }
+
+    @Test public void cancelledCornerNeverReplaysDownOrActivatesNextSwipe() {
+        CornerSwipeTrigger trigger = new CornerSwipeTrigger();
+        assertEquals(Decision.BUFFER_ARMING, trigger.onDown(
+            0, 10, LAND_H - 5, LAND_W, LAND_H, DENSITY, 0, true, true, true, false));
+        assertEquals(Decision.DISCARD_BUFFER, trigger.onCancel());
+        assertEquals(Decision.PASS_THROUGH, trigger.onMove(0, 90, LAND_H - 70));
+        assertEquals(Decision.PASS_THROUGH, trigger.onDown(
+            0, LAND_H / 2, LAND_W - 5, LAND_H, LAND_W, DENSITY, 0, true, true, true, false));
+        assertEquals(Decision.PASS_THROUGH, trigger.onUp());
+        trigger.onDown(0, 10, LAND_H - 5, LAND_W, LAND_H, DENSITY, 0, true, true, true, false);
+        assertEquals(Decision.TRIGGER_WHEEL, trigger.onMove(0, 90, LAND_H - 70));
+        assertEquals(Decision.CANCEL_WHEEL, trigger.onCancel());
+        assertEquals(Decision.PASS_THROUGH, trigger.onUp());
+    }
+
+    @Test public void boundsUndecidedGestureReplayAtBothHighAndLowSampleRates() {
+        assertFalse(CornerSwipeTrigger.bufferExpired(15, 149));
+        assertTrue(CornerSwipeTrigger.bufferExpired(16, 80));
+        assertTrue(CornerSwipeTrigger.bufferExpired(2, 150));
+    }
+
     @Test public void splitsPortraitAndLandscapeTriggerSwitchesIndependently() {
         assertNull(CornerSwipeTrigger.detectCorner(
             20f, LAND_H - 10f, LAND_W, LAND_H, DENSITY, 0f, true, false));

@@ -82,29 +82,29 @@ public final class CornerWheelOverlay {
         runOnMain(() -> this.onExternalDismiss = callback);
     }
 
-    public void show(Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
-        runOnMain(() -> showOnMain(corner, screenWidth, screenHeight, density, rawX, rawY));
+    public void show(Object owner, Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
+        runOnMain(() -> showOnMain(owner, corner, screenWidth, screenHeight, density, rawX, rawY));
     }
 
-    public void updatePointer(float rawX, float rawY) {
+    public void updatePointer(Object owner, float rawX, float rawY) {
         runOnMain(() -> {
-            if (activeView != null && !activeView.closing) {
+            if (activeView != null && activeView.owner == owner && !activeView.closing) {
                 activeView.updatePointer(rawX, rawY);
             }
         });
     }
 
-    public void releaseAndExecute(float rawX, float rawY) {
+    public void releaseAndExecute(Object owner, float rawX, float rawY) {
         runOnMain(() -> {
-            if (activeView != null && !activeView.closing) {
+            if (activeView != null && activeView.owner == owner && !activeView.closing) {
                 activeView.releaseAndExecute(rawX, rawY);
             }
         });
     }
 
-    public void dismissAnimated() {
+    public void dismissAnimated(Object owner) {
         runOnMain(() -> {
-            if (activeView != null) {
+            if (activeView != null && activeView.owner == owner) {
                 activeView.startFadeOut();
                 activeView = null;
             }
@@ -139,7 +139,7 @@ public final class CornerWheelOverlay {
     }
 
     private void showOnMain(
-            Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
+            Object owner, Corner corner, int screenWidth, int screenHeight, float density, float rawX, float rawY) {
         boolean portrait = CornerSwipeTrigger.isPortrait(screenWidth, screenHeight);
         boolean landscape = CornerSwipeTrigger.isLandscape(screenWidth, screenHeight);
         if ((portrait && !portraitEnabled) || (landscape && !landscapeEnabled) || (!portrait && !landscape)) return;
@@ -148,6 +148,7 @@ public final class CornerWheelOverlay {
             activeView = null;
         }
         WheelCanvasView view = new WheelCanvasView(appContext);
+        view.owner = owner;
         if (view.attachAndOpen(corner, screenWidth, screenHeight, density, rawX, rawY)) {
             activeView = view;
         }
@@ -186,6 +187,7 @@ public final class CornerWheelOverlay {
 
     @SuppressLint("ViewConstructor")
     private final class WheelCanvasView extends View {
+        private Object owner;
         private final CornerWheelModel model = new CornerWheelModel();
         private final Choreographer choreographer = Choreographer.getInstance();
 

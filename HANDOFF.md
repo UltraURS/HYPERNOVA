@@ -1,6 +1,6 @@
 # HYPERNOVA 开发交接
 
-交接基线：源码版本 **0.3.8-dev**，整理日期 **2026-12-15**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
+交接基线：源码版本 **0.3.9-dev**，整理日期 **2026-12-16**（持续同步）。本文供后续开发模型快速理解项目、适配边界和验证要求；实现细节以当前源码和链接的专题文档为准。
 
 ## 先读这些文件
 
@@ -94,23 +94,26 @@ HYPERNOVA 是面向 HyperOS 的 LSPosed 模块，Java 实现，包名 `io.github
 
 ## 版本与构建
 
-当前源码 `app/build.gradle` 标注：开发版 **0.3.8-dev / versionCode 48**，迁移包 **0.3.8-migration / versionCode 41**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
+当前源码 `app/build.gradle` 标注：开发版 **0.3.9-dev / versionCode 49**，迁移包 **0.3.9-migration / versionCode 41**。AGP `8.7.3`、Gradle `8.9`、JDK `21`、Java target `17`、compileSdk `36`、Build Tools `35.0.0`。依赖与 Wrapper 分发校验和见 `app/build.gradle`、`gradle/wrapper/gradle-wrapper.properties`。
 
-推荐使用 [BUILDING.md](BUILDING.md) 中的 `build.ps1`。它默认依次运行单元测试、Lint 和 assemble；若只需构建开发 APK，可直接运行 `:app:assembleDebug`。当前本机的 Gradle 8.9 位于项目外部工具目录，不能写死到共享工程；新环境可用 Wrapper 下载，或通过 `-GradleHome` 指定本机 Gradle 8.9。SDK、Gradle 缓存和调试密钥位于被忽略的 `.local/`。
+推荐使用 [BUILDING.md](BUILDING.md) 中的 `build.ps1`。它默认依次运行单元测试、Lint 和 assemble；若只需构建开发 APK，可直接运行 `:app:assembleDebug`。当前工作区的 Gradle 8.9 位于 `.local/gradle-dist/gradle-8.9`。新环境可用 Wrapper 下载，或通过 `-GradleHome` 指定本机 Gradle 8.9。SDK、Gradle 缓存和调试密钥位于被忽略的 `.local/`。
 
-APK 默认输出：`app/build/outputs/apk/debug/app-debug.apk`。`dist/` 中的 0.2.33 开发版和 migration 包是忽略的本地制品，发布前必须从当前源码重新构建并核验版本、签名和 SHA-256，不能仅凭文件名认定新鲜。
+APK 默认输出：`app/build/outputs/apk/debug/app-debug.apk`。`dist/` 中的开发版和迁移包是忽略的本地制品，发布前必须从当前源码重新构建并核验版本、签名和 SHA-256，不能仅凭文件名认定新鲜。
 
 > 当前协作要求：除非用户要求测试或验证，不主动增加/运行测试。用户要求构建时可只运行 assemble，并明确报告是否构建成功；需要完整质量门时再运行 `build.ps1`。
 
 ## Git 与文件安全注意
 
-- 当前工作区根目录没有 `.git`。`.local/github-publish-0.2.31-dev` 是旧的临时发布克隆，不是当前源树；它属于另一个 Windows SID，当前用户执行 Git 会收到 `dubious ownership`。不要为方便而修改全局 `safe.directory`。
-- 需要提交或发布时，在当前 agent 可访问、权限归属正常的目录重新 clone 官方仓库 [UltraURS/HYPERNOVA](https://github.com/UltraURS/HYPERNOVA)，核对远端主分支后再同步源码。
+- 工作区根目录已是 Git 仓库。每轮改动核验后在根目录提交，提交前检查暂存范围。发布前核对 [UltraURS/HYPERNOVA](https://github.com/UltraURS/HYPERNOVA) 远端分支，勿在旧的临时发布克隆中开发。
 - `.gitignore` 排除了 `apks/`、`.local/`、`dist/`、`build/` 和 `docs/手机系统与LSPosed信息.md`。这些包含厂商二进制、调试资料、密钥/缓存或本机信息，不能通过 `git add -f` 上传。
 - `docs/adaptation/*-evidence.json` 与专题文档存哈希、版本和反编译结论；通常只提交必要的文本证据，不提交用户给的原始 APK、LSPosed 导出包或个人配置备份。
 - README 中的 Vibe Coding 和不可逆后果免责声明、LICENSE、NOTICE 均属于公开发布内容，未经用户要求不要删改。
 
 ## 已知验证状态与接手建议
+
+0.3.9 将手机管家的应用目录、图标解码分开执行，预建拓展面板并复用可见行。搜索结束时恢复原窗口的输入法参数。桌面端按手势窗口隔离会话，限制待判定事件缓存，取消时丢弃未下发事件，横屏时保留宿主主动清空的区域。宿主成员名和作用域未变。
+
+用户已确认偶发故障也影响竖屏应用内的系统上滑回桌面和横屏的系统侧滑返回。暂无稳定复现步骤或现场窗口记录，不能将上述改动当成根因已证实。优先按[侧边栏真机验收步骤](docs/adaptation/sidebar-expand.md)回归并采集故障当时的输入窗口状态。
 
 代码和历史构建/静态检查不能替代目标机验收。README（2026-11-26 更新）仍将控制中心截屏菜单、横屏通知一键清理、小米运动健康更新弹窗、浏览器跳转、隐私采集和 GuardProvider 开关列为待真机验证。侧边栏曾有右侧呼出失败、调用面板后点击穿透主屏的问题；现代码含右侧路由、交互隔离及后续时序修复，仍应回归左右呼出、应用点击、普通返回、隐藏原生触发条和滑动收回。
 

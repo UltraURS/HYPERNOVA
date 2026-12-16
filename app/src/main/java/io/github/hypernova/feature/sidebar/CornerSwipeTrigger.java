@@ -13,6 +13,7 @@ public final class CornerSwipeTrigger {
         PASS_THROUGH,
         BUFFER_ARMING,
         ABANDON_REPLAY,
+        DISCARD_BUFFER,
         TRIGGER_WHEEL,
         UPDATE_WHEEL,
         RELEASE_WHEEL,
@@ -44,6 +45,16 @@ public final class CornerSwipeTrigger {
 
     public static boolean isLandscape(int screenWidth, int screenHeight) {
         return screenWidth > 0 && screenHeight > 0 && screenWidth > screenHeight;
+    }
+
+    // During rotation the previous orientation's stub may receive one last insets pass.
+    static boolean canExtendRegion(boolean empty, boolean bottom, int width, int height, int viewW, int viewH) {
+        if (empty || !isLandscape(width, height) || viewW <= 0 || viewH <= 0) return false;
+        return bottom ? viewW > height && viewW <= width : viewH <= height;
+    }
+
+    static boolean bufferExpired(int count, long elapsedMs) {
+        return count >= 16 || elapsedMs >= 150L;
     }
 
     public static Corner detectCorner(
@@ -221,7 +232,7 @@ public final class CornerSwipeTrigger {
     public Decision onCancel() {
         if (state == State.ARMING) {
             reset();
-            return Decision.ABANDON_REPLAY;
+            return Decision.DISCARD_BUFFER;
         }
         if (state == State.ACTIVE) {
             reset();
