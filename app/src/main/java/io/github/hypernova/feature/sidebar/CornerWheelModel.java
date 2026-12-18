@@ -493,6 +493,15 @@ public final class CornerWheelModel {
         return Math.max(0f, Math.min(1f, value));
     }
 
+    boolean isLandscape() { return CornerSwipeTrigger.isLandscape(screenWidth, screenHeight); }
+
+    int freeformLaunchLeft(int visualWidth) {
+        // Security Center's freeform_window_margin_x uses getDimensionPixelOffset.
+        int margin = (int) (26f * density);
+        if (!isLandscape() || visualWidth <= 0 || visualWidth > screenWidth - margin) return -1;
+        return corner == Corner.RIGHT ? screenWidth - margin - visualWidth : margin;
+    }
+
     public Corner corner() { return corner; }
     public float pivotX() { return pivotX; }
     public float pivotY() { return pivotY; }

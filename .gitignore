@@ -8,3 +8,26 @@ local.properties
 /dist/
 /docs/手机系统与LSPosed信息.md
 __pycache__/
+
+# Local IDE, agent and handoff files
+/.workbuddy/
+/.codex/
+.idea/
+*.iml
+.kotlin/
+/HANDOFF.md
+/HANDOFF-*.md
+
+# Archived development notes without incoming documentation links
+/docs/releases/0.2.[013-9]-dev.md
+/docs/releases/0.2.1[0135]-dev.md
+
+# Local builds, signing configuration and diagnostics
+*.apk
+*.apk.sha256
+*.aab
+*.apks
+*.idsig
+keystore.properties
+*.log
+*.hprof

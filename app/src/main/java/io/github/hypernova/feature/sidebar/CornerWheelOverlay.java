@@ -392,7 +392,7 @@ public final class CornerWheelOverlay {
                 catalog.toggleFavorite(result.entry.packageName);
                 performHaptic(HapticFeedbackConstants.CONFIRM);
             } else if (result.action == ReleaseAction.LAUNCH_APP) {
-                catalog.launchFreeform(result.entry);
+                catalog.launchFreeform(result.entry, model);
             }
         }
 

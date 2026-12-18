@@ -233,7 +233,7 @@ public final class CornerAppCatalog {
         return nowFavorited;
     }
 
-    public void launchFreeform(AppEntry entry) {
+    public void launchFreeform(AppEntry entry, CornerWheelModel wheel) {
         if (entry == null) return;
         try {
             Intent intent = new Intent(Intent.ACTION_MAIN);
@@ -242,7 +242,7 @@ public final class CornerAppCatalog {
             intent.setComponent(component);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
 
-            Bundle optionsBundle = buildFreeformOptionsBundle(appContext, component);
+            Bundle optionsBundle = buildFreeformOptionsBundle(appContext, component, wheel);
             if (optionsBundle != null) {
                 appContext.startActivity(intent, optionsBundle);
             } else {
@@ -497,10 +497,43 @@ public final class CornerAppCatalog {
     }
 
     @SuppressLint("PrivateApi")
-    private static Bundle buildFreeformOptionsBundle(Context context, ComponentName component) {
+    private static ActivityOptions landscapeOptions(
+            Class<?> mmw, Context context, String pkg, CornerWheelModel wheel) throws ReflectiveOperationException {
+        // Match HyperOS's sidebar: position the visible (scaled) window, leaving the top unset.
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+        ResolveInfo info = context.getPackageManager().resolveActivity(launcher, 0);
+        boolean wide = info != null && (boolean) mmw.getMethod("isOrientationLandscape", int.class)
+            .invoke(null, info.activityInfo.screenOrientation);
+        if (!wide) {
+            Object forced = Class.forName("android.util.MiuiMultiWindowAdapter")
+                .getMethod("getForceLandscapeApplicationInSystem").invoke(null);
+            wide = forced instanceof Collection<?> apps && apps.contains(pkg);
+        }
+        Rect bounds = (Rect) mmw.getMethod("getCustomFreeformRect",
+            Context.class, int.class, int.class, boolean.class, String.class)
+            .invoke(null, context, 0, 0, wide, pkg);
+        float scale = (float) mmw.getMethod("getOriFreeformScale",
+            Context.class, boolean.class, boolean.class, String.class).invoke(null, context, wide, true, pkg);
+        int left = wheel.freeformLaunchLeft(Math.round(bounds.width() * scale));
+        if (left < 0) return null;
+        return (ActivityOptions) mmw.getMethod("getActivityOptions",
+            Context.class, String.class, boolean.class, int.class, int.class)
+            .invoke(null, context, pkg, true, left, -1);
+    }
+
+    @SuppressLint("PrivateApi")
+    private static Bundle buildFreeformOptionsBundle(Context context, ComponentName component, CornerWheelModel wheel) {
         ActivityOptions options = null;
         try {
             Class<?> mmw = Class.forName("android.util.MiuiMultiWindowUtils");
+            if (wheel.isLandscape()) {
+                try {
+                    ActivityOptions placed = landscapeOptions(mmw, context, component.getPackageName(), wheel);
+                    if (placed != null) return placed.toBundle();
+                } catch (Throwable t) {
+                    HookLog.error("cornerWheelLandscapePlacement", t);
+                }
+            }
             try {
                 Method m = mmw.getMethod("getActivityOptions", Context.class, String.class, boolean.class, boolean.class);
                 Object res = m.invoke(null, context, component.getPackageName(), true, false);

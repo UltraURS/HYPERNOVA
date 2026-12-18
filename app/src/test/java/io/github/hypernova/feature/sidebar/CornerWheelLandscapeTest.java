@@ -16,6 +16,26 @@ public class CornerWheelLandscapeTest {
     private static final int LAND_H = 1080;
     private static final float DENSITY = 2.75f;
 
+    @Test public void landscapeFreeformOpensOnWheelSideUsingScaledWidth() {
+        CornerWheelModel model = new CornerWheelModel();
+        model.open(Corner.RIGHT, LAND_W, LAND_H, DENSITY, List.of(), 0L);
+        assertEquals(LAND_W - 71 - 610, model.freeformLaunchLeft(610));
+        assertEquals(LAND_W - 71 - 1020, model.freeformLaunchLeft(1020));
+        model.open(Corner.LEFT, LAND_W, LAND_H, DENSITY, List.of(), 0L);
+        assertEquals(71, model.freeformLaunchLeft(610));
+    }
+
+    @Test public void portraitAndInvalidWindowSizesKeepSystemPlacement() {
+        CornerWheelModel model = new CornerWheelModel();
+        for (Corner corner : Corner.values()) {
+            model.open(corner, LAND_H, LAND_W, DENSITY, List.of(), 0L);
+            assertEquals(-1, model.freeformLaunchLeft(610));
+        }
+        model.open(Corner.RIGHT, LAND_W, LAND_H, DENSITY, List.of(), 0L);
+        assertEquals(-1, model.freeformLaunchLeft(0));
+        assertEquals(-1, model.freeformLaunchLeft(LAND_W));
+    }
+
     @Test public void neverExtendsEmptyOrStaleGestureWindows() {
         assertFalse(CornerSwipeTrigger.canExtendRegion(true, true, LAND_W, LAND_H, LAND_W, 60));
         assertFalse(CornerSwipeTrigger.canExtendRegion(true, false, LAND_W, LAND_H, 60, LAND_H));
