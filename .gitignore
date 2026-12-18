@@ -6,7 +6,6 @@ local.properties
 *.jks
 *.keystore
 /dist/
-/docs/手机系统与LSPosed信息.md
 __pycache__/
 
 # Local IDE, agent and handoff files
@@ -18,9 +17,11 @@ __pycache__/
 /HANDOFF.md
 /HANDOFF-*.md
 
-# Archived development notes without incoming documentation links
-/docs/releases/0.2.[013-9]-dev.md
-/docs/releases/0.2.1[0135]-dev.md
+# Local development notes and verification tools
+/docs/
+/tools/
+/BUILDING.md
+/build.ps1
 
 # Local builds, signing configuration and diagnostics
 *.apk

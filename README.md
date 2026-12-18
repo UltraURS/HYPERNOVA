@@ -60,13 +60,11 @@
 
 模块“设置”中将侧边栏与小窗相关开关/阈值合并至「侧边栏与小窗」（内含嵌套子选项「底角斜划」），蓝牙相关开关合并至「蓝牙自动重连」，并在对应涉及的作用域入口展示；跨越多个作用域的子选项内，各选项说明最下方均以黄字注明所需作用域。
 
-超级小爱功能需要勾选 `com.miui.voiceassist` 作用域，在模块“设置 → 超级小爱”开启“自定义模型与人格”并重启。小爱设置中的“自定义 API Key”管理模型，侧栏中“智能体专区”下方的“人格”管理头像与风格。详见 [0.2.16 开发版说明](docs/releases/0.2.16-dev.md)。
+超级小爱功能需要勾选 `com.miui.voiceassist` 作用域，在模块“设置 → 超级小爱”开启“自定义模型与人格”并重启。小爱设置中的“自定义 API Key”管理模型，侧栏中“智能体专区”下方的“人格”管理头像与风格。
 
 在“人格”列表点“使用”切换当前人格，删除当前人格后回到小爱默认人格。双击底部手势线等入口唤起小爱后，浮窗键盘发出的文字查询使用当前设定，回复卡片和编辑框会去除模块追加的提示词。小爱先完成转写再作为文字提交的查询、以及直接发送的原生大模型文字请求也会附加人格偏好。仅参考自定义人格适用于应用内的自定义模型。直接流式语音和连续通话暂未适配。
 
 在编辑页点头像并选图，拖动和缩放即可调整裁剪范围。点“完成”把裁剪结果带回编辑页，再点“保存”应用。
-
-自动省电功能见 [0.2.12 开发版说明](docs/releases/0.2.12-dev.md)，阈值实时显示见 [0.2.14 开发版说明](docs/releases/0.2.14-dev.md)，构建步骤见 [BUILDING.md](BUILDING.md)。
 
 ## 完整首期目标
 
@@ -85,30 +83,23 @@
 
 网络屏蔽不包含全设备防火墙；恢复出厂功能目前仅隐藏入口，不阻止实际清除，也不限制 Recovery、Fastboot 或刷机工具。已经交给底层引擎执行的更新不承诺撤销。
 
-## 开发文档
+## 从源码构建
 
-| 文档 | 用途 |
-| --- | --- |
-| [构建与验证](BUILDING.md) | 构建环境、离线编译、测试与产物校验 |
-| [架构设计](docs/architecture.md) | 分层、进程作用域、配置、功能流程与故障行为 |
-| [实施与验收计划](docs/implementation-plan.md) | 开发阶段、依赖关系、测试与交付门槛 |
-| [首个固件适配档案](docs/adaptation/redmi-note-12t-pro-os3.0.3.0.md) | 已知事实、待采集资料、Hook 证据与覆盖清单 |
-| [首批静态分析](docs/adaptation/redmi-note-12t-pro-os3.0.3.0-static-analysis.md) | 本机 APK/JAR 的成员证据、接入方案及 HyperCeiler 共存条件 |
-| [首批资料采集说明](docs/collection-guide.md) | 具体软件包、设备信息、存放目录与只读 ADB 导出步骤 |
-| [侧边栏适配记录](docs/adaptation/sidebar-gesture.md) | 原模块移植范围、两个新增宿主、左右侧接入及验收条件 |
-| [侧边栏拓展与横屏底角适配](docs/adaptation/sidebar-expand.md) | 底角触摸区、手势中断处理、拓展栏预加载与真机验收步骤（0.3.9-dev） |
-| [通知清理适配记录](docs/adaptation/notification-clear-all.md) | 原生清理控件、批量清理路径与单条锁定保护 |
-| [日历与天气广告适配记录](docs/adaptation/calendar-weather-ads.md) | 专用广告请求、共用接口中的广告节点、缓存和展示处理 |
-| [小窗关闭按钮适配记录](docs/adaptation/freeform-close.md) | 任务子窗口、按钮位置与回收、原生关闭及保护条件 |
-| [蓝牙自动重连适配记录](docs/adaptation/bluetooth-reconnect.md) | 两种设备详情入口、单设备配置、后台重试与手动暂停 |
-| [自动省电适配记录](docs/adaptation/auto-power-save.md) | 系统省电页面、阈值、后台触发与手动关闭处理 |
-| [系统安全组件拦截记录](docs/adaptation/guardprovider-block.md) | 静默投影与录屏链路、上传出口、两个开关的拦截点 |
-| [USIM 卡欢迎弹窗拦截记录](docs/adaptation/stk-welcome.md) | 原生弹窗入口、回执复刻与欢迎语句式 |
-| [应用包管理组件风险拦截记录](docs/adaptation/packageinstaller-risk-bypass.md) | 风险策略、云端规则、安装任务路径及应用权限条目保留 |
+安装 JDK 21、Android SDK Platform 36 和 Build Tools 35.0.0，设置 `JAVA_HOME` 和 `ANDROID_HOME`。在项目根目录执行以下命令，Gradle Wrapper 会自动使用 Gradle 8.9。
 
-0.2.5 修正展开准备期间重新附加触摸限制的时序；0.2.6 为新收回手势延后隐藏处理，让原生动画完成后再恢复收起状态。双侧点击／滚动／收回、小窗 × 的实际位置及交互、普通返回、两项广告屏蔽和 HyperCeiler 共存仍需目标设备验证。本固件缺少更新器，客户端请求阻断仍按已确认范围处理。
+**Windows PowerShell**
 
-原始材料保留在用户提供的 `apks/`，反编译临时产物在 `.local/analysis/`，两者均从版本控制排除。只提交哈希、成员签名和分析结论。
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+**Linux / macOS**
+
+```sh
+sh ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+生成的调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。自行构建的 APK 使用本机调试签名，签名不同的安装包无法相互覆盖。
 
 ## 参考项目
 

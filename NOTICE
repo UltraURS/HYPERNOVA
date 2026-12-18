@@ -2,7 +2,7 @@ HYPERNOVA
 Copyright (C) 2026 HYPERNOVA contributors.
 SPDX-License-Identifier: GPL-3.0-only
 
-DailyUsage.java, SidebarGesture.java and the DEX parser in tools/verify-targets.py are adapted from Connect Colours.
+DailyUsage.java and SidebarGesture.java are adapted from Connect Colours.
 The shared-configuration approach and gesture scheduling/temporary icon replacement in SidebarGestureHook.java are derived from Connect Colours.
 The BluetoothConfig, RetryRound, ReconnectMessages, BluetoothReconnectHook and BluetoothSettingsHook implementations and the associated retry/message tests are adapted from Connect Colours, with HyperOS 3 host integration and Android 15 receiver handling.
 Connect Colours Copyright (C) 2026 UltraURS and contributors.
