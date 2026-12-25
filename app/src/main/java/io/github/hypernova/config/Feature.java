@@ -3,6 +3,7 @@ package io.github.hypernova.config;
 import java.util.Set;
 
 public enum Feature {
+    DESKTOP_ICONS("desktop_custom_icons", "自定义桌面图标和名称", "长按桌面应用，点编辑修改名称或从相册裁剪图标。四种尺寸独立保存，未设置图片时显示默认图标。需勾选系统桌面和主题壁纸。", "com.miui.home", "com.android.thememanager"),
     TRAFFIC("traffic_daily_usage", "今日移动流量", "在移动数据磁贴标题显示今日用量，保留开关状态。全部移动网络，不含 Wi-Fi。", "com.android.systemui"),
     OTA_ENTRY("ota_hide_device_entry", "隐藏系统更新条目", "仅隐藏设置中 miui_updater 对应条目；不包含搜索、通知或更新请求阻断。", "com.android.settings"),
     RESET_ENTRY("reset_hide_device_entry", "隐藏恢复出厂入口", "隐藏“我的设备”、底部推荐及设置搜索中的对应结果；不阻断实际重置。", "com.android.settings"),

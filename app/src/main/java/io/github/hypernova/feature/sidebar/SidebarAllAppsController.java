@@ -193,19 +193,6 @@ public final class SidebarAllAppsController {
         ViewGroup.LayoutParams origLp = dock.getLayoutParams();
         int dockWidth = origLp != null && origLp.width > 0 ? origLp.width : readHostDimenPx("dock_panel_width", 66f);
         int baseHeight = origLp != null && origLp.height > 0 ? origLp.height : Math.round(362f * density);
-        int screenW = context.getResources().getDisplayMetrics().widthPixels;
-        int screenH = context.getResources().getDisplayMetrics().heightPixels;
-        boolean landscape = screenW > screenH;
-
-        int targetColH;
-        if (landscape) {
-            // In landscape, match U.b() directly so sidebarColumn aligns identically with VideoToolBox.
-            targetColH = baseHeight;
-        } else {
-            int extraBtnH = Math.round(50f * density);
-            int maxColH = Math.max(baseHeight, Math.round(screenH * 0.86f));
-            targetColH = Math.min(maxColH, baseHeight + extraBtnH);
-        }
 
         LinearLayout column = new LinearLayout(context);
         column.setTag(COLUMN_TAG);
@@ -215,7 +202,8 @@ public final class SidebarAllAppsController {
             column.setForceDarkAllowed(false);
         }
 
-        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(dockWidth, targetColH);
+        // The weighted dock leaves room for the divider and button inside the host's toolbox height.
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(dockWidth, baseHeight);
         if (origLp instanceof ViewGroup.MarginLayoutParams mlp) {
             colLp.leftMargin = mlp.leftMargin;
             colLp.topMargin = mlp.topMargin;
@@ -597,7 +585,7 @@ public final class SidebarAllAppsController {
         sidebarColumn.getLocationInWindow(colLoc);
 
         int colW = sidebarColumn.getWidth() > 0 ? sidebarColumn.getWidth() : readHostDimenPx("dock_panel_width", 66f);
-        int colH = sidebarColumn.getHeight() > 0 ? sidebarColumn.getHeight() : Math.round(380f * density);
+        int colH = sidebarColumn.getHeight() > 0 ? sidebarColumn.getHeight() : sidebarColumn.getLayoutParams().height;
         int colLeft = colLoc[0] - rootLoc[0];
         int colTop = colLoc[1] - rootLoc[1];
         if (colLeft <= 0 && !isLeftSide) {
@@ -619,7 +607,7 @@ public final class SidebarAllAppsController {
         int safeBot = Math.round((landscape ? 6f : 24f) * density);
         int maxH = Math.max(Math.round(220f * density), rootH - safeTop - safeBot);
         int toolboxH = readToolboxHeight();
-        int preferredH = toolboxH > 0 ? Math.max(colH, toolboxH) : colH;
+        int preferredH = landscape ? Math.max(colH, toolboxH) : colH;
         int panelH = Math.min(maxH, preferredH);
 
         int panelLeft = isLeftSide

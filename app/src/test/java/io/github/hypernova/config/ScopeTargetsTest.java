@@ -7,6 +7,11 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ScopeTargetsTest {
+    @Test public void desktopEditorRequestsBothHosts() {
+        assertEquals(Set.of("com.miui.home", "com.android.thememanager"),
+            ScopeTargets.enabledPackages(feature -> feature == Feature.DESKTOP_ICONS));
+    }
+
     @Test public void includesAllEnabledFeaturePackagesOnce() {
         Set<Feature> selected = Set.of(Feature.SCREENSHOT_MENU, Feature.BLUETOOTH_RECONNECT, Feature.TRAFFIC);
         assertEquals(Set.of("com.android.systemui", "com.android.settings", "com.miui.screenshot"),

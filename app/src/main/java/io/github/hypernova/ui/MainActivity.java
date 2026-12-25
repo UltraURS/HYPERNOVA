@@ -57,9 +57,9 @@ import io.github.hypernova.compat.DeviceProfile;
 import io.github.hypernova.config.Feature;
 import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
-import io.github.hypernova.feature.power.ChargeControlHook;
 import io.github.hypernova.feature.power.ChargeControlRule;
 import io.github.hypernova.feature.power.PowerSaveRule;
+import io.github.hypernova.feature.power.PowerWidget;
 import io.github.hypernova.feature.sidebar.CornerWheelModel;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.update.OtaClientStatus;
@@ -171,6 +171,7 @@ public final class MainActivity extends Activity {
         super.onStart();
         app.addConnectionListener(connectionChanged);
         refreshConfiguration();
+        if (!detail && app.preferences() != null) PowerWidget.refresh(app);
         if (!detail && pageCache.containsKey("home")) syncHomeMetrics();
     }
     @Override protected void onStop() {
@@ -200,7 +201,9 @@ public final class MainActivity extends Activity {
     private void refreshConfiguration() {
         SharedPreferences remote = app.preferences();
         if (remote == null && ModuleStatus.frameworkApi() > 0) return;
-        if (preferences != remote || renderedApi != frameworkApi()) {
+        // A desktop widget edit can change the values without replacing the preferences instance.
+        if (preferences != remote || renderedApi != frameworkApi()
+                || FeatureSubmenu.AUTO_POWER_SAVE.id.equals(page) || FeatureSubmenu.CHARGE_CONTROL.id.equals(page)) {
             preferences = remote;
             rebuildPages();
         }
@@ -997,8 +1000,9 @@ public final class MainActivity extends Activity {
     private LinearLayout featureRow(LinearLayout parent, Feature feature, String scopeNote) {
         return switchRow(parent, feature.title, feature.description, scopeNote, feature.key, editable(), enabled -> {
             if (enabled) app.requestScopes(feature.packages);
+            if (feature == Feature.AUTO_POWER_SAVE) PowerWidget.changed(app, true);
             if (feature == Feature.CHARGE_CONTROL) {
-                notifyChargeControlChanged();
+                PowerWidget.changed(app, false);
                 saved(enabled
                     ? "已保存；首次开启请重启手机生效，已激活状态下关闭或调高阈值可立即生效。"
                     : "已保存；若当前正处于断充状态，将立即恢复充电。");
@@ -1049,8 +1053,8 @@ public final class MainActivity extends Activity {
             PowerSaveRule::clampThreshold,
             value -> String.format(Locale.ROOT, "触发电量 · %d%%", value),
             "未接通电源时自动开启普通省电模式的电池电量阈值，20% 至 80%",
-            "未接通电源时，当电池电量严格低于该阈值自动打开普通省电模式。20%～80%，默认 20%；保存后重启手机生效。",
-            scopeNote);
+            "未接通电源时，当电池电量严格低于该阈值自动打开普通省电模式。20%～80%，默认 20%。",
+            scopeNote, "触发阈值已保存。", () -> PowerWidget.changed(app, true));
     }
     private void chargeControlThresholdRow(LinearLayout parent, String scopeNote) {
         seekBarRow(parent, ChargeControlRule.THRESHOLD_KEY,
@@ -1061,7 +1065,7 @@ public final class MainActivity extends Activity {
             "仅当插线前电量严格低于该阈值时触发断充。50%～100%，步进 1%，默认 80%；断充期间调高至高于当前电量立即恢复充电。",
             scopeNote,
             "断开阈值已保存。",
-            this::notifyChargeControlChanged);
+            () -> PowerWidget.changed(app, false));
     }
     private void cornerWheelSpeedRow(LinearLayout parent, String scopeNote) {
         seekBarRow(parent, CornerWheelModel.SPEED_KEY,
@@ -1112,11 +1116,6 @@ public final class MainActivity extends Activity {
                 else saveFailed();
             }
         });
-    }
-    private void notifyChargeControlChanged() {
-        try {
-            sendBroadcast(new Intent(ChargeControlHook.ACTION_CONFIG_CHANGED).setPackage("com.miui.securitycenter"));
-        } catch (Throwable ignored) { }
     }
     private void addScopeNote(LinearLayout parent, String scopeNote, boolean withTopGap) {
         if (scopeNote == null) return;

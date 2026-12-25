@@ -8,6 +8,7 @@
         <package android:name="com.android.settings" />
         <package android:name="com.android.systemui" />
         <package android:name="com.miui.home" />
+        <package android:name="com.android.thememanager" />
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.android.calendar" />
         <package android:name="com.miui.weather2" />
@@ -32,6 +33,17 @@
             </intent-filter>
         </activity>
         <activity android:name=".ui.CornerFavoritesActivity" android:exported="false" android:enableOnBackInvokedCallback="true" />
+        <activity android:name=".feature.power.PowerWidgetActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" />
+        <receiver android:name=".feature.power.PowerWidget" android:exported="true" android:label="@string/power_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="io.github.hypernova.ADJUST_THRESHOLD" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/power_widget_info" />
+        </receiver>
         <provider android:name="io.github.libxposed.service.XposedProvider"
             android:permission="android.permission.MANAGE_USERS" android:directBootAware="true" />
         <meta-data android:name="xposedmodule" android:value="true" />

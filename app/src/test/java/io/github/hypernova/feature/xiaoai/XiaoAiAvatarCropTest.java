@@ -9,6 +9,27 @@ import static org.junit.Assert.assertTrue;
 public final class XiaoAiAvatarCropTest {
     private static final float TOLERANCE = 0.001f;
 
+    @Test public void wideIconKeepsPivotAndClampsBothAxes() {
+        var crop = new XiaoAiAvatarCrop(600, 400, 2f);
+        assertRegion(crop, 0, 50, 300);
+        crop.zoom(2, 0.25f, 0.75f);
+        assertRegion(crop, 75, 162.5f, 150);
+        crop.pan(-5, -5);
+        assertRegion(crop, 300, 250, 150);
+        crop.pan(5, 5);
+        assertRegion(crop, 0, 0, 150);
+    }
+
+    @Test public void tallIconUsesItsWidthForHorizontalDrag() {
+        var crop = new XiaoAiAvatarCrop(400, 600, 0.5f);
+        assertRegion(crop, 50, 0, 600);
+        crop.zoom(2, 0.5f, 0.5f);
+        crop.pan(0.5f, -0.25f);
+        assertRegion(crop, 50, 225, 300);
+        crop.pan(-5, -5);
+        assertRegion(crop, 250, 300, 300);
+    }
+
     @Test public void startsWithCenteredSquareInEitherOrientation() {
         assertRegion(new XiaoAiAvatarCrop(800, 300), 250, 0, 300);
         assertRegion(new XiaoAiAvatarCrop(300, 800), 0, 250, 300);

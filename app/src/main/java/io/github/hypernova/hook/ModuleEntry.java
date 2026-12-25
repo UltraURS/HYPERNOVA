@@ -23,6 +23,8 @@ import io.github.hypernova.feature.sidebar.CornerWheelHook;
 import io.github.hypernova.feature.sidebar.CornerWheelModel;
 import io.github.hypernova.feature.sidebar.SidebarGesture;
 import io.github.hypernova.feature.sidebar.SidebarGestureHook;
+import io.github.hypernova.feature.desktop.DesktopIconHook;
+import io.github.hypernova.feature.desktop.ThemeIconEditor;
 import io.github.hypernova.feature.sidebar.SidebarPanelHook;
 import io.github.hypernova.feature.sidebar.SidebarTriggerHook;
 import io.github.hypernova.feature.sidebar.SidebarSwipeHook;
@@ -35,7 +37,7 @@ import io.github.hypernova.feature.bluetooth.BluetoothSettingsHook;
 import io.github.hypernova.feature.packageinstaller.PackageInstallerHook;
 import io.github.hypernova.feature.power.AutoPowerSaveHook;
 import io.github.hypernova.feature.power.ChargeControlHook;
-import io.github.hypernova.feature.power.PowerSaveRule;
+import io.github.hypernova.feature.power.PowerWidgetHook;
 import io.github.hypernova.feature.privacy.PrivacyTelemetryHook;
 import io.github.hypernova.feature.stk.StkWelcomeHook;
 import io.github.hypernova.feature.xiaoai.XiaoAiHook;
@@ -58,6 +60,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
         boolean systemui = "com.android.systemui".equals(packageName) && packageName.equals(processName);
         boolean settings = "com.android.settings".equals(packageName) && packageName.equals(processName);
         boolean home = "com.miui.home".equals(packageName) && packageName.equals(processName);
+        boolean theme = "com.android.thememanager".equals(packageName) && packageName.equals(processName);
         boolean panel = "com.miui.securitycenter".equals(packageName) && "com.miui.securitycenter:ui".equals(processName);
         boolean calendar = "com.android.calendar".equals(packageName) && packageName.equals(processName);
         boolean weather = "com.miui.weather2".equals(packageName) && packageName.equals(processName);
@@ -73,7 +76,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
         boolean powerWorker = "com.miui.securitycenter".equals(packageName) && "com.miui.securitycenter.remote".equals(processName);
         boolean guardProvider = "com.miui.guardprovider".equals(packageName) && "com.miui.guardprovider:ai".equals(processName);
         boolean packageInstaller = PackageInstallerHook.PACKAGE.equals(packageName) && packageName.equals(processName);
-        if (!(systemui || settings || home || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || powerWorker || guardProvider || packageInstaller)) return;
+        if (!(systemui || settings || home || theme || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || powerWorker || guardProvider || packageInstaller)) return;
         HookLog.info("LOAD " + processName);
         if (!DeviceProfile.matchesBuild()) { HookLog.info("UNSUPPORTED build"); return; }
         XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
@@ -84,6 +87,23 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                 if (!packageName.equals(context.getPackageName())) return;
                 if (stk && !"com.android.phone".equals(Application.getProcessName())) return;
                 started = true;
+                // Install before Home's loader checks for missing large icons and resets their spans.
+                if (home || theme) {
+                    try {
+                        SharedPreferences prefs = config.get();
+                        if (prefs.getInt(Feature.SCHEMA, 0) == 1 && prefs.getBoolean(Feature.DESKTOP_ICONS.key, false)) {
+                            if (!(home ? DeviceProfile.verifyHome(context) : DeviceProfile.verify(context, packageName))) {
+                                HookLog.info(packageName + " UNSUPPORTED desktop editor APK");
+                            } else if (home) DesktopIconHook.install(context, loader);
+                            else ThemeIconEditor.install(loader);
+                        }
+                    } catch (Throwable error) {
+                        StackTraceElement[] trace = error.getStackTrace();
+                        HookLog.error("desktop icons install " + packageName
+                            + (trace.length == 0 ? "" : " at " + trace[0]), error);
+                    }
+                    if (theme) return;
+                }
                 Runnable setup = () -> {
                     try {
                         SharedPreferences prefs = config.get();
@@ -119,10 +139,13 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         int holdMillis = prefs.getInt(SidebarGesture.HOLD_KEY, SidebarGesture.DEFAULT_HOLD_MILLIS);
                         int cornerSpeedTenths = CornerWheelModel.clampSpeedTenths(
                             prefs.getInt(CornerWheelModel.SPEED_KEY, CornerWheelModel.DEFAULT_SPEED_TENTHS));
-                        int powerThreshold = PowerSaveRule.clampThreshold(
-                            prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD));
+                        if (home && DeviceProfile.verifyHome(context)) {
+                            try { PowerWidgetHook.install(loader, prefs); }
+                            catch (Throwable error) { HookLog.error("power widget install", error); }
+                        }
                         if (powerWorker ? !(autoPower || chargeControl) : systemui ? !(traffic || notifications || clearAll || freeformClose || bluetooth || screenshotMenu) : settings ? !(ota || reset || bluetooth)
-                            : home ? !(sidebar || cornerWheel || cornerWheelLandscape) : calendar ? !calendarAds : weather ? !weatherAds
+                            : home ? !(sidebar || cornerWheel || cornerWheelLandscape)
+                            : calendar ? !calendarAds : weather ? !weatherAds
                             : health ? !prefs.getBoolean(Feature.HEALTH_FORCE_UPDATE.key, false)
                             : stk ? !prefs.getBoolean(Feature.STK_WELCOME.key, false)
                             : privacyHost ? !(helperAppStats || helperSignalStats || regAppStats || analyticsUsage)
@@ -178,7 +201,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         else if (guardProvider) GuardProviderHook.install(loader, guardCapture, guardUpload);
                         else if (packageInstaller) PackageInstallerHook.install(loader);
                         else if (powerWorker) {
-                            if (autoPower) AutoPowerSaveHook.install(context, powerThreshold);
+                            if (autoPower) AutoPowerSaveHook.install(context, config);
                             if (chargeControl) ChargeControlHook.install(context, prefs, config);
                         }
                         else new Handler(Looper.getMainLooper()).post(() -> {

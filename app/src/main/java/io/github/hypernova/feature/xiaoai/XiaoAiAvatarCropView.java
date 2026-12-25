@@ -12,7 +12,9 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 
 @SuppressLint("ViewConstructor") // This view is created with the bitmap selected by the user.
-final class XiaoAiAvatarCropView extends View {
+public final class XiaoAiAvatarCropView extends View {
+    private final float aspect;
+    private final boolean avatar;
     private final Bitmap photo;
     private final XiaoAiAvatarCrop crop;
     private final RectF frame = new RectF();
@@ -25,15 +27,21 @@ final class XiaoAiAvatarCropView extends View {
     private float lastX, lastY;
 
     XiaoAiAvatarCropView(Context context, Bitmap photo) {
+        this(context, photo, 1f, true);
+    }
+
+    public XiaoAiAvatarCropView(Context context, Bitmap photo, float aspect, boolean avatar) {
         super(context);
+        this.aspect = aspect;
+        this.avatar = avatar;
         this.photo = photo;
-        crop = new XiaoAiAvatarCrop(photo.getWidth(), photo.getHeight());
+        crop = new XiaoAiAvatarCrop(photo.getWidth(), photo.getHeight(), aspect);
         float density = getResources().getDisplayMetrics().density;
         margin = 20 * density;
         shade.setColor(0x99000000);
         guide.setStyle(Paint.Style.STROKE);
         guide.setStrokeWidth(1.5f * density);
-        setContentDescription("头像裁剪预览");
+        setContentDescription(avatar ? "头像裁剪预览" : "图标裁剪预览");
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             private float focusX, focusY;
 
@@ -46,9 +54,8 @@ final class XiaoAiAvatarCropView extends View {
             @Override public boolean onScale(ScaleGestureDetector detector) {
                 float x = detector.getFocusX();
                 float y = detector.getFocusY();
-                float span = frame.width();
-                crop.pan((x - focusX) / span, (y - focusY) / span);
-                crop.zoom(detector.getScaleFactor(), (x - frame.left) / span, (y - frame.top) / span);
+                crop.pan((x - focusX) / frame.width(), (y - focusY) / frame.height());
+                crop.zoom(detector.getScaleFactor(), (x - frame.left) / frame.width(), (y - frame.top) / frame.height());
                 focusX = x;
                 focusY = y;
                 invalidate();
@@ -60,15 +67,15 @@ final class XiaoAiAvatarCropView extends View {
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-        float side = Math.max(0, Math.min(width, height) - margin * 2);
-        float x = (width - side) / 2f;
+        float side = Math.max(0, Math.min((width - margin * 2) / aspect, height - margin * 2));
+        float x = (width - side * aspect) / 2f;
         float y = (height - side) / 2f;
-        frame.set(x, y, x + side, y + side);
+        frame.set(x, y, x + side * aspect, y + side);
     }
 
     @Override protected void onDraw(Canvas canvas) {
         if (frame.isEmpty()) return;
-        drawPhoto(canvas, frame.left, frame.top, frame.width());
+        drawPhoto(canvas, frame.left, frame.top, frame.height());
         canvas.drawRect(0, 0, getWidth(), frame.top, shade);
         canvas.drawRect(0, frame.bottom, getWidth(), getHeight(), shade);
         canvas.drawRect(0, frame.top, frame.left, frame.bottom, shade);
@@ -76,7 +83,7 @@ final class XiaoAiAvatarCropView extends View {
         guide.setColor(0xfff5f5f5);
         canvas.drawRect(frame, guide);
         guide.setColor(0xcaffffff);
-        canvas.drawCircle(frame.centerX(), frame.centerY(), frame.width() / 2f, guide);
+        if (avatar) canvas.drawCircle(frame.centerX(), frame.centerY(), frame.width() / 2f, guide);
     }
 
     @SuppressLint("ClickableViewAccessibility") // The preview handles drags and pinches, and the page offers zoom buttons.
@@ -85,6 +92,8 @@ final class XiaoAiAvatarCropView extends View {
         pinch.onTouchEvent(event);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
+                // MIUIX places the icon crop inside a scrollable dialog.
+                if (!avatar) getParent().requestDisallowInterceptTouchEvent(true);
                 lastX = event.getX();
                 lastY = event.getY();
             }
@@ -116,8 +125,11 @@ final class XiaoAiAvatarCropView extends View {
     }
 
     Bitmap croppedAvatar() {
-        int size = XiaoAiAvatar.OUTPUT_SIZE;
-        Bitmap result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        return croppedImage(XiaoAiAvatar.OUTPUT_SIZE);
+    }
+
+    public Bitmap croppedImage(int size) {
+        Bitmap result = Bitmap.createBitmap(Math.round(size * aspect), size, Bitmap.Config.ARGB_8888);
         drawPhoto(new Canvas(result), 0f, 0f, size);
         return result;
     }

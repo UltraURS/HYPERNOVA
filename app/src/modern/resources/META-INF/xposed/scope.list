@@ -1,6 +1,7 @@
 com.android.systemui
 com.android.settings
 com.miui.home
+com.android.thememanager
 com.miui.securitycenter
 com.android.calendar
 com.miui.weather2

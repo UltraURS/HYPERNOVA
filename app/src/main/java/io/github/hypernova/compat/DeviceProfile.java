@@ -16,6 +16,10 @@ public final class DeviceProfile {
         return matchesBuild() && verifyApk(context, "com.miui.securitycenter", 40001213L,
                 "9b532d84e0206b3e1bc42ee9bdb14840b45e637becbdf84dd4a4f2577c06ddf4");
     }
+    public static boolean verifyHome(Context context) throws Exception {
+        return matchesBuild() && verifyApk(context, "com.miui.home", 601031943L,
+            "36323641c5af2bc0178fb30dad28b6e8e6a35a3aee98e51a2384e84d3e22981f");
+    }
     // Run once during process setup, never in a UI or tile callback.
     public static boolean verify(Context context, String packageName) throws Exception {
         if (!matchesBuild()) return false;
@@ -69,9 +73,12 @@ public final class DeviceProfile {
                 && verifyApk(context, "miui.systemui.plugin", 165034200L,
                 "81f35e4964cd5679b915f23e898020833f5513a7b30ec0d3f11d0f7808f11639");
         }
+        if ("com.android.thememanager".equals(packageName)) {
+            return verifyApk(context, packageName, 10611L,
+                "f18730b3b434d0ed107bf7cbef72e417ae41ad4111da781e8588cb2df9f87598");
+        }
         if ("com.miui.home".equals(packageName) || "com.miui.securitycenter".equals(packageName)) {
-            return verifyApk(context, "com.miui.home", 601031943L,
-                "36323641c5af2bc0178fb30dad28b6e8e6a35a3aee98e51a2384e84d3e22981f")
+            return verifyHome(context)
                 && verifyApk(context, "com.miui.securitycenter", 40001213L,
                 "9b532d84e0206b3e1bc42ee9bdb14840b45e637becbdf84dd4a4f2577c06ddf4");
         }

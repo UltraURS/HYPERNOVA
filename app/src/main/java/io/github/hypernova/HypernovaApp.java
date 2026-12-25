@@ -11,6 +11,7 @@ import android.widget.Toast;
 import io.github.hypernova.config.Feature;
 import io.github.hypernova.config.LegacyConfigMigration;
 import io.github.hypernova.config.ScopeTargets;
+import io.github.hypernova.feature.power.PowerWidget;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 import java.util.LinkedHashSet;
@@ -61,11 +62,20 @@ public final class HypernovaApp extends Application implements XposedServiceHelp
         service = connected;
         api = frameworkApi;
         preferences = config;
+        PowerWidget.refresh(this);
         for (Runnable listener : Set.copyOf(listeners)) listener.run();
     }
 
     public int frameworkApi() { return api; }
     public SharedPreferences preferences() { return preferences; }
+    public List<String> widgetScopes() {
+        try {
+            return service == null ? List.of() : service.getScope();
+        } catch (RuntimeException error) {
+            Log.w("HYPERNOVA", "Could not read widget scopes", error);
+            return List.of();
+        }
+    }
     public void addConnectionListener(Runnable listener) { listeners.add(listener); }
     public void removeConnectionListener(Runnable listener) { listeners.remove(listener); }
 
@@ -116,6 +126,7 @@ public final class HypernovaApp extends Application implements XposedServiceHelp
         main.post(() -> {
             if (pending != request) return;
             pending = null;
+            if (completed) PowerWidget.refresh(this);
             if (!completed) Toast.makeText(this, "作用域申请未通过", Toast.LENGTH_SHORT).show();
         });
     }

@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.ContentObserver;
 import android.net.Uri;
@@ -14,15 +15,19 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.Settings;
+import io.github.hypernova.config.Feature;
 import io.github.hypernova.hook.HookLog;
+import java.util.function.Supplier;
 
 /** Runs only in the verified power center's existing remote process. */
 public final class AutoPowerSaveHook {
+    public static final String ACTION_CONFIG_CHANGED = "io.github.hypernova.action.POWER_SAVE_CONFIG_CHANGED";
     @android.annotation.SuppressLint("StaticFieldLeak")
     private static AutoPowerSaveHook instance;
     private static final Uri POWER_URI = Uri.parse("content://com.miui.powercenter.powersaver");
     private final Context context;
-    private final int fixedThreshold;
+    private final Supplier<SharedPreferences> preferences;
+    private PowerSaveConfig current;
     private final HandlerThread worker = new HandlerThread("HYPERNOVA-Power");
     private final Handler handler;
     private final PowerSaveRule rule = new PowerSaveRule();
@@ -31,25 +36,21 @@ public final class AutoPowerSaveHook {
     private final BroadcastReceiver receiver;
     private final ContentObserver observer;
     private volatile boolean active;
-    private boolean registered, observing;
+    private boolean registered, observing, listening;
 
     public static void install(Context context) {
-        install(context, -1);
+        install(context, null);
     }
 
-    public static void install(Context context, int fixedThreshold) {
+    public static void install(Context context, Supplier<SharedPreferences> preferences) {
         if (instance != null) return;
         AutoPowerSaveHook created = null;
         try {
-            if (fixedThreshold != -1
-                    && (fixedThreshold < PowerSaveRule.MIN_THRESHOLD || fixedThreshold > PowerSaveRule.MAX_THRESHOLD)) {
-                throw new IllegalArgumentException("Invalid battery threshold");
-            }
-            if (fixedThreshold < 0
+            if (preferences == null
                     && context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) != PackageManager.PERMISSION_GRANTED) {
                 throw new SecurityException("Power saver configuration permission unavailable in host");
             }
-            created = new AutoPowerSaveHook(context, fixedThreshold);
+            created = new AutoPowerSaveHook(context, preferences);
             created.start();
             instance = created;
             HookLog.info("power-auto INSTALLED in securitycenter.remote");
@@ -59,9 +60,9 @@ public final class AutoPowerSaveHook {
         }
     }
 
-    private AutoPowerSaveHook(Context context, int fixedThreshold) {
+    private AutoPowerSaveHook(Context context, Supplier<SharedPreferences> preferences) {
         this.context = context;
-        this.fixedThreshold = fixedThreshold;
+        this.preferences = preferences;
         worker.start();
         handler = new Handler(worker.getLooper());
         receiver = new BroadcastReceiver() {
@@ -69,7 +70,7 @@ public final class AutoPowerSaveHook {
                 if (Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) check(intent);
             }
         };
-        observer = fixedThreshold >= 0 ? null : new ContentObserver(handler) {
+        observer = preferences != null ? null : new ContentObserver(handler) {
             @Override public void onChange(boolean selfChange, Uri uri) {
                 if (PowerSaveConfig.isConfigChange(uri)) {
                     handler.removeCallbacks(configChanged);
@@ -79,10 +80,21 @@ public final class AutoPowerSaveHook {
         };
     }
 
+    private final BroadcastReceiver reload = new BroadcastReceiver() {
+        @Override public void onReceive(Context ignored, Intent intent) {
+            // Only re-read the module's own settings. Keep manual dismissal for this battery cycle.
+            current = null;
+            check();
+        }
+    };
+
     private void start() {
         if (observer != null) {
             context.getContentResolver().registerContentObserver(PowerSaveConfig.URI, false, observer);
             observing = true;
+        } else {
+            context.registerReceiver(reload, new IntentFilter(ACTION_CONFIG_CHANGED), null, handler, Context.RECEIVER_EXPORTED);
+            listening = true;
         }
         context.registerReceiver(receiver, batteryFilter, null, handler, Context.RECEIVER_NOT_EXPORTED);
         registered = true;
@@ -96,6 +108,7 @@ public final class AutoPowerSaveHook {
             handler.removeCallbacksAndMessages(null);
             if (observing && observer != null) context.getContentResolver().unregisterContentObserver(observer);
             if (registered) context.unregisterReceiver(receiver);
+            if (listening) context.unregisterReceiver(reload);
         } finally { worker.quitSafely(); }
     }
 
@@ -106,9 +119,12 @@ public final class AutoPowerSaveHook {
     private void check(Intent event) {
         if (!active) return;
         try {
-            PowerSaveConfig config = fixedThreshold >= 0
-                    ? new PowerSaveConfig(true, fixedThreshold)
-                    : PowerSaveConfig.read(context);
+            if (preferences != null && current == null) {
+                SharedPreferences prefs = preferences.get();
+                current = new PowerSaveConfig(prefs.getBoolean(Feature.AUTO_POWER_SAVE.key, false),
+                        PowerSaveRule.clampThreshold(prefs.getInt(PowerSaveRule.THRESHOLD_KEY, PowerSaveRule.DEFAULT_THRESHOLD)));
+            }
+            PowerSaveConfig config = preferences == null ? PowerSaveConfig.read(context) : current;
             // Preserve a queued charging/recovery transition even if the latest sample is already low again.
             if (event != null) rule.observeRecovery(config.threshold(),
                     event.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), event.getIntExtra(BatteryManager.EXTRA_SCALE, -1),

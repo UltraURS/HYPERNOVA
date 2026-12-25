@@ -68,6 +68,7 @@ enum FeatureSubmenu {
         {"系统界面", "com.android.systemui"},
         {"系统更新", "com.android.updater"},
         {"系统桌面", "com.miui.home"},
+        {"主题壁纸", "com.android.thememanager"},
         {"手机管家", "com.miui.securitycenter"},
         {"系统安全组件", "com.miui.guardprovider"},
         {"应用包管理组件", "com.miui.packageinstaller"},

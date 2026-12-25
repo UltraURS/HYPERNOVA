@@ -1,10 +1,13 @@
 <resources>
     <string name="app_name">HYPERNOVA</string>
+    <string name="power_widget_name">电量阈值</string>
+    <string name="power_widget_description">左侧调整自动省电，右侧调整自动断电，上滑调高，下滑调低。</string>
     <string name="module_description">为HyperOS3添加了一些实用功能</string>
     <string-array name="xposed_scope">
         <item>com.android.systemui</item>
         <item>com.android.settings</item>
         <item>com.miui.home</item>
+        <item>com.android.thememanager</item>
         <item>com.miui.securitycenter</item>
         <item>com.android.calendar</item>
         <item>com.miui.weather2</item>
