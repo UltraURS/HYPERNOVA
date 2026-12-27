@@ -83,6 +83,7 @@ public class FeatureSubmenuTest {
         assertNull(FeatureSubmenu.of(Feature.CALENDAR_ADS));
         assertNull(FeatureSubmenu.of(Feature.OTA_ENTRY));
         assertNull(FeatureSubmenu.of(Feature.PACKAGEINSTALLER_SKIP_RISK_CHECK));
+        assertNull(FeatureSubmenu.of(Feature.SKIP_PERMISSION_COUNTDOWN));
         for (FeatureSubmenu submenu : FeatureSubmenu.values()) {
             assertSame(submenu, FeatureSubmenu.byId(submenu.id));
         }

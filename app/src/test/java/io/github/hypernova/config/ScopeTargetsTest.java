@@ -7,6 +7,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ScopeTargetsTest {
+    @Test public void permissionCountdownAndInstallerHaveIndependentScopes() {
+        assertEquals(Set.of("com.miui.securitycenter"),
+            ScopeTargets.enabledPackages(feature -> feature == Feature.SKIP_PERMISSION_COUNTDOWN));
+        assertEquals(Set.of("com.miui.packageinstaller"),
+            ScopeTargets.enabledPackages(feature -> feature == Feature.PACKAGEINSTALLER_SKIP_RISK_CHECK));
+    }
+
     @Test public void desktopEditorRequestsBothHosts() {
         assertEquals(Set.of("com.miui.home", "com.android.thememanager"),
             ScopeTargets.enabledPackages(feature -> feature == Feature.DESKTOP_ICONS));

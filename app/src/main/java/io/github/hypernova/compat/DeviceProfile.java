@@ -12,7 +12,7 @@ public final class DeviceProfile {
     public static boolean matchesBuild() {
         return Build.VERSION.SDK_INT == 35 && FINGERPRINT.equals(Build.FINGERPRINT);
     }
-    public static boolean verifyPowerCenter(Context context) throws Exception {
+    public static boolean verifySecurityCenter(Context context) throws Exception {
         return matchesBuild() && verifyApk(context, "com.miui.securitycenter", 40001213L,
                 "9b532d84e0206b3e1bc42ee9bdb14840b45e637becbdf84dd4a4f2577c06ddf4");
     }

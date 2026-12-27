@@ -73,10 +73,11 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
         boolean xiaoai = XiaoAiHook.PACKAGE.equals(packageName) && packageName.equals(processName);
         boolean screenshot = ScreenshotAppHook.PACKAGE.equals(packageName)
             && (packageName.equals(processName) || (packageName + ":photo_editor").equals(processName));
+        boolean permissionHost = "com.miui.securitycenter".equals(packageName) && packageName.equals(processName);
         boolean powerWorker = "com.miui.securitycenter".equals(packageName) && "com.miui.securitycenter.remote".equals(processName);
         boolean guardProvider = "com.miui.guardprovider".equals(packageName) && "com.miui.guardprovider:ai".equals(processName);
         boolean packageInstaller = PackageInstallerHook.PACKAGE.equals(packageName) && packageName.equals(processName);
-        if (!(systemui || settings || home || theme || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || powerWorker || guardProvider || packageInstaller)) return;
+        if (!(systemui || settings || home || theme || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || permissionHost || powerWorker || guardProvider || packageInstaller)) return;
         HookLog.info("LOAD " + processName);
         if (!DeviceProfile.matchesBuild()) { HookLog.info("UNSUPPORTED build"); return; }
         XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
@@ -109,6 +110,19 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         SharedPreferences prefs = config.get();
                         if (prefs.getInt(Feature.SCHEMA, 0) != 1) {
                             HookLog.info("CONFIG_UNAVAILABLE open module and save configuration first"); return;
+                        }
+                        if (permissionHost) {
+                            if (!prefs.getBoolean(Feature.SKIP_PERMISSION_COUNTDOWN.key, false)) return;
+                            if (!DeviceProfile.verifySecurityCenter(context)) {
+                                HookLog.info("permission countdown UNSUPPORTED APK");
+                                return;
+                            }
+                            // Only the initial duration. The host still checks acknowledgement and handles both buttons.
+                            XposedHelpers.findAndHookMethod(
+                                "com.miui.permcenter.privacymanager.InterceptPermissionFragment", loader,
+                                "j0", XC_MethodReplacement.returnConstant(0));
+                            HookLog.info("permission countdown INSTALLED");
+                            return;
                         }
                         boolean traffic = prefs.getBoolean(Feature.TRAFFIC.key, false);
                         boolean ota = prefs.getBoolean(Feature.OTA_ENTRY.key, false);
@@ -154,7 +168,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                             : packageInstaller ? !packageInstallerSkipRisk : !(sidebar || hideTrigger || swipeClose || sidebarExpand)) {
                             HookLog.info(processName + " DISABLED"); return;
                         }
-                        if (!(powerWorker ? DeviceProfile.verifyPowerCenter(context) : DeviceProfile.verify(context, packageName))) {
+                        if (!(powerWorker ? DeviceProfile.verifySecurityCenter(context) : DeviceProfile.verify(context, packageName))) {
                             HookLog.info(packageName + " UNSUPPORTED APK hash/version/splits"); return;
                         }
                         boolean bluetoothReady = bluetooth && (systemui || settings)
@@ -213,7 +227,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                     } catch (Throwable error) { HookLog.error(packageName, error); }
                 };
                 // These hooks must be ready before the target receives its first request or runs startup tasks.
-                if (screenshot || health || stk || privacyHost || guardProvider || packageInstaller) setup.run();
+                if (screenshot || health || stk || privacyHost || guardProvider || packageInstaller || permissionHost) setup.run();
                 else new Thread(setup, "HYPERNOVA-setup").start();
             }
         });

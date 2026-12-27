@@ -22,6 +22,7 @@ public enum Feature {
     FREEFORM_CLOSE("freeform_close_button", "小窗右上角关闭按钮", "在普通小窗右上角显示 ×，点击沿用系统原生关闭：退出当前小窗并将任务转到后台。", "com.android.systemui"),
     BLUETOOTH_RECONNECT("bluetooth_reconnect", "蓝牙自动重连", "在系统蓝牙的已配对设备详情页增加自动连接和 1～5 次尝试设置，每台默认关闭。需同时勾选设置与系统界面作用域；手动断开后暂停，重新开蓝牙或重启恢复。", "com.android.settings", "com.android.systemui"),
     BLUETOOTH_PROMPTS("bluetooth_reconnect_prompts", "蓝牙重连提示", "尝试重连、成功或次数耗尽时显示短暂文字提示。需先开启蓝牙自动重连；仅关闭提示不会停止重连。", "com.android.systemui"),
+    SKIP_PERMISSION_COUNTDOWN("skip_permission_countdown", "移除敏感权限授权倒计时", "移除手机管家敏感权限警告页的 10 秒等待。仍需手动勾选已知晓风险并点击确定。", "com.miui.securitycenter"),
     AUTO_POWER_SAVE("auto_power_save_options", "自动省电设置", "未接通电源且未开启省电或超级省电时，电量严格低于设定阈值（20%～80%）自动打开普通省电模式；本轮手动关闭后不再重复开启。", "com.miui.securitycenter"),
     CHARGE_CONTROL("charge_control", "开启充电控制", "插线前电量低于设定阈值（50%～100%）时，充至阈值后自动断开充电，直到拔出充电器并重新插入；插线时已达到或超过阈值则本次正常充电。断充期间关闭开关或将阈值调高至高于当前电量会立即恢复充电。", "com.miui.securitycenter"),
     XIAOAI_CUSTOM("xiaoai_custom", "自定义模型与人格", "在超级小爱设置中管理 API Key 和模型，在侧栏的“人格”中设置头像、身份、性格与表达风格。仅参考自定义人格需使用自定义模型。", "com.miui.voiceassist"),
@@ -32,7 +33,7 @@ public enum Feature {
     ANALYTICS_USAGE_STATS("analytics_disable_usage_stats", "停用应用使用时长统计", "停止 Analytics 生成新的应用使用时长事件。已有队列仍由 Analytics 处理。", "com.miui.analytics"),
     GUARDPROVIDER_BLOCK_CAPTURE("guardprovider_block_capture", "阻止屏幕与语音采集", "拒绝系统安全组件的静默录屏与麦克风采集，视频和电话反诈都不再启动检测。", "com.miui.guardprovider"),
     GUARDPROVIDER_BLOCK_UPLOAD("guardprovider_block_upload", "阻止检测上传", "拦截发往 AI 检测服务的屏幕录像与识别文字，本地录制片段随之中止并删除。", "com.miui.guardprovider"),
-    PACKAGEINSTALLER_SKIP_RISK_CHECK("packageinstaller_skip_risk_check", "跳过安装风险提示检测", "安装第三方 APK 时跳过云端检测与风险提示（含网络不佳提示和“⋮ > 单次安装授权”限制），保留应用信息与权限详情，点击“继续安装”即可直接安装。", "com.miui.packageinstaller");
+    PACKAGEINSTALLER_SKIP_RISK_CHECK("packageinstaller_skip_risk_check", "跳过安装风险提示检测", "跳过安装器的风险检测，保留应用信息、权限详情和安装确认页。打开 APK 后可选择继续安装或取消。", "com.miui.packageinstaller");
 
     public static final String PACKAGE = "io.github.hypernova";
     public static final String PREFS = "features";
