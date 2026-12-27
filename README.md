@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > 本模块为 **Vibe Coding 项目**。若在使用本模块过程中**出现任何不可逆的后果**，**本人概不负责**。
 
-当前源码版本为 **0.5.1-dev**。项目以 GPLv3（`GPL-3.0-only`）发布。 [已发布的 APK 和校验文件](https://github.com/UltraURS/HYPERNOVA/releases) · [许可证](LICENSE) · [版权与移植说明](NOTICE)
+当前源码版本为 **0.5.1**。项目以 GPLv3（`GPL-3.0-only`）发布。 [已发布的 APK 和校验文件](https://github.com/UltraURS/HYPERNOVA/releases) · [许可证](LICENSE) · [版权与移植说明](NOTICE)
 
 ## 当前版本
 
@@ -43,7 +43,7 @@
 | 作用域同步 | 在首页开启「勾选开关同步到作用域」后，向 LSPosed 申请已开启功能所需的缺失作用域。以后开启功能时会按该功能关联的软件包申请，在 LSPosed 的通知中确认 |
 | 模块界面（0.3.4.1-dev） | 为控制 APK 包体体积，移除第三方 Miuix/Compose 依赖并恢复轻量纯 Java 原生 View 界面；在此基础上将开关与滑条升级为自定义仿 Miuix 胶囊风格控件（`MiuixSwitch` 与 `MiuixSlider`），并修复首页与关于页共用 `ThemePage` 动态背景在切页后偶发停帧的问题。左右滑动时页面跟随手指移动，松手完成切换或回弹；设置按软件包与多级子菜单分类，支持按开关名、功能描述或全部字段搜索。「关于 → 来源」可在默认浏览器打开 GitHub 仓库 |
 
-从 0.2.29-dev 或更早的传统模块升级时，先覆盖安装 **0.2.33-migration** 并打开 HYPERNOVA，看到旧配置已备份的提示后，再覆盖安装 **0.5.1-dev**。打开新版后，开关和侧边栏阈值会迁移到 LSPosed 的远程偏好。已用 0.2.30 至 0.2.33-migration 完成备份的用户可直接覆盖安装新版。全新安装直接使用 0.5.1-dev。
+从 0.2.29-dev 或更早的传统模块升级时，先覆盖安装 **0.2.33-migration** 并打开 HYPERNOVA，看到旧配置已备份的提示后，再覆盖安装 **0.5.1**。打开新版后，开关和侧边栏阈值会迁移到 LSPosed 的远程偏好。已用 0.2.30 至 0.2.33-migration 完成备份的用户可直接覆盖安装新版。全新安装直接使用 0.5.1。
 
 全局开关默认关闭，保存后重启生效；收回手势位于设置 → 手机管家，× 位于设置 → 系统界面。广告开关分别位于设置 → 日历、设置 → 天气，需在 LSPosed 勾选日历 `com.android.calendar` 和天气 `com.miui.weather2`。已有功能需要 SystemUI 和 Settings；侧边栏呼出功能另需勾选系统桌面 `com.miui.home` 与手机管家 `com.miui.securitycenter`，并先开启系统侧边栏、允许当前应用显示。本版不注入 `system_server`、Updater、蓝牙服务或控制中心插件。宿主启动时验证完整构建、APK 版本和 SHA-256；不同文件或未核验 split 会跳过功能，不按同名版本盲目放行。
 
