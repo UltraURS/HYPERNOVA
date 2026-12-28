@@ -34,6 +34,7 @@ import io.github.hypernova.feature.ads.CalendarAdHook;
 import io.github.hypernova.feature.ads.WeatherAdHook;
 import io.github.hypernova.feature.bluetooth.BluetoothReconnectHook;
 import io.github.hypernova.feature.bluetooth.BluetoothSettingsHook;
+import io.github.hypernova.feature.market.MarketHook;
 import io.github.hypernova.feature.packageinstaller.PackageInstallerHook;
 import io.github.hypernova.feature.power.AutoPowerSaveHook;
 import io.github.hypernova.feature.power.ChargeControlHook;
@@ -76,8 +77,9 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
         boolean permissionHost = "com.miui.securitycenter".equals(packageName) && packageName.equals(processName);
         boolean powerWorker = "com.miui.securitycenter".equals(packageName) && "com.miui.securitycenter.remote".equals(processName);
         boolean guardProvider = "com.miui.guardprovider".equals(packageName) && "com.miui.guardprovider:ai".equals(processName);
+        boolean market = MarketHook.PACKAGE.equals(packageName) && packageName.equals(processName);
         boolean packageInstaller = PackageInstallerHook.PACKAGE.equals(packageName) && packageName.equals(processName);
-        if (!(systemui || settings || home || theme || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || permissionHost || powerWorker || guardProvider || packageInstaller)) return;
+        if (!(systemui || settings || home || theme || panel || calendar || weather || health || stk || privacyHost || xiaoai || screenshot || permissionHost || powerWorker || guardProvider || market || packageInstaller)) return;
         HookLog.info("LOAD " + processName);
         if (!DeviceProfile.matchesBuild()) { HookLog.info("UNSUPPORTED build"); return; }
         XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
@@ -110,6 +112,10 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                         SharedPreferences prefs = config.get();
                         if (prefs.getInt(Feature.SCHEMA, 0) != 1) {
                             HookLog.info("CONFIG_UNAVAILABLE open module and save configuration first"); return;
+                        }
+                        if (market) {
+                            MarketHook.install(context, loader, prefs);
+                            return;
                         }
                         if (permissionHost) {
                             if (!prefs.getBoolean(Feature.SKIP_PERMISSION_COUNTDOWN.key, false)) return;
@@ -227,7 +233,7 @@ public final class ModuleEntry implements IXposedHookLoadPackage {
                     } catch (Throwable error) { HookLog.error(packageName, error); }
                 };
                 // These hooks must be ready before the target receives its first request or runs startup tasks.
-                if (screenshot || health || stk || privacyHost || guardProvider || packageInstaller || permissionHost) setup.run();
+                if (screenshot || health || stk || privacyHost || guardProvider || market || packageInstaller || permissionHost) setup.run();
                 else new Thread(setup, "HYPERNOVA-setup").start();
             }
         });

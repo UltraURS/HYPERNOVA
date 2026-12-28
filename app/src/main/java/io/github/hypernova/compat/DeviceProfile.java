@@ -43,6 +43,10 @@ public final class DeviceProfile {
             return verifyApk(context, packageName, 256L,
                 "924a2f9862683e6122dbffd77b9069ba4c9efca853f1ae73090368fc0f72b30d");
         }
+        if ("com.xiaomi.market".equals(packageName)) {
+            return verifyApk(context, packageName, 40006040L,
+                "a3469e63e4c60a0cf7d874a5f1bf8bfc7a021527f68768ffc8d77d85fadd1502");
+        }
         if ("com.miui.packageinstaller".equals(packageName)) {
             return verifyApk(context, packageName, 53700L,
                 "64731d0f1261eddae6f8d1d4d59d6b2328b9b608df560e9cc4b23f0496ee4287");

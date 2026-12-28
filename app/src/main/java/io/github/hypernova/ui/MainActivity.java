@@ -1028,6 +1028,13 @@ public final class MainActivity extends Activity {
         toggle.setOnCheckedChangeListener((button, enabled) -> {
             if (saving || !editable()) return;
             boolean previous = preferences.getBoolean(key, false);
+            if (enabled && FeatureSubmenu.MARKET_NAVIGATION.containsFeatureKey(key)
+                    && FeatureSubmenu.MARKET_NAVIGATION.features.stream()
+                        .allMatch(tab -> tab.key.equals(key) || preferences.getBoolean(tab.key, false))) {
+                saving = true; toggle.setChecked(previous); saving = false;
+                saved("请至少保留一个导航项。");
+                return;
+            }
             if (commit(preferences.edit().putBoolean(key, enabled))) {
                 saved("已保存，请重启手机生效。");
                 onSaved.accept(enabled);

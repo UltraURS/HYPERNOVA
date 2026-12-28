@@ -33,6 +33,16 @@ public enum Feature {
     ANALYTICS_USAGE_STATS("analytics_disable_usage_stats", "停用应用使用时长统计", "停止 Analytics 生成新的应用使用时长事件。已有队列仍由 Analytics 处理。", "com.miui.analytics"),
     GUARDPROVIDER_BLOCK_CAPTURE("guardprovider_block_capture", "阻止屏幕与语音采集", "拒绝系统安全组件的静默录屏与麦克风采集，视频和电话反诈都不再启动检测。", "com.miui.guardprovider"),
     GUARDPROVIDER_BLOCK_UPLOAD("guardprovider_block_upload", "阻止检测上传", "拦截发往 AI 检测服务的屏幕录像与识别文字，本地录制片段随之中止并删除。", "com.miui.guardprovider"),
+    MARKET_DETAIL("market_detail", "移除应用详情精选页", "隐藏「精选」标签和推荐内容，保留详情、评论，下载时不再跳转到精选。", "com.xiaomi.market"),
+    MARKET_ADS("market_ads", "移除应用商店广告", "过滤开屏、推广弹窗、搜索广告、推广横幅和应用列表中的广告条目。", "com.xiaomi.market"),
+    MARKET_SEARCH("market_search", "移除搜索页推广", "隐藏搜索框轮播词、热搜软件、24 小时热门、猜你喜欢和热搜游戏等推荐，保留搜索历史。", "com.xiaomi.market"),
+    MARKET_UPDATE_RECS("market_update_recs", "移除应用升级页推广", "移除精选推荐、已安装应用精彩内容、热门下载和大家还安装了等推荐。", "com.xiaomi.market"),
+    MARKET_UPDATE_ALL("market_update_all", "移除一键升级", "隐藏「我的」、首页、升级页和更新通知里的批量升级按钮，保留查看全部升级和逐个升级。", "com.xiaomi.market"),
+    MARKET_HIDE_HOME("market_hide_home", "隐藏首页", "从底部导航栏移除首页。", "com.xiaomi.market"),
+    MARKET_HIDE_GAMES("market_hide_games", "隐藏游戏", "从底部导航栏移除游戏。", "com.xiaomi.market"),
+    MARKET_HIDE_RANK("market_hide_rank", "隐藏榜单", "从底部导航栏移除榜单。", "com.xiaomi.market"),
+    MARKET_HIDE_QUICK("market_hide_quick", "隐藏小游戏", "从底部导航栏移除小游戏。", "com.xiaomi.market"),
+    MARKET_HIDE_MINE("market_hide_mine", "隐藏我的", "从底部导航栏移除我的。", "com.xiaomi.market"),
     PACKAGEINSTALLER_SKIP_RISK_CHECK("packageinstaller_skip_risk_check", "跳过安装风险提示检测", "跳过安装器的风险检测，保留应用信息、权限详情和安装确认页。打开 APK 后可选择继续安装或取消。", "com.miui.packageinstaller");
 
     public static final String PACKAGE = "io.github.hypernova";

@@ -7,6 +7,19 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class FeatureSubmenuTest {
+    @Test public void marketNavigationAndCleaningShareOnlyMarketScope() {
+        FeatureSubmenu menu = FeatureSubmenu.MARKET_NAVIGATION;
+        assertEquals("应用商店", FeatureSubmenu.category("com.xiaomi.market")[0]);
+        assertEquals(Set.of("com.xiaomi.market"), menu.packages);
+        assertEquals(5, menu.features.size());
+        for (Feature tab : menu.features) assertSame(menu, FeatureSubmenu.topLevelOf(tab));
+        for (Feature feature : Set.of(Feature.MARKET_DETAIL, Feature.MARKET_ADS, Feature.MARKET_SEARCH,
+                Feature.MARKET_UPDATE_RECS, Feature.MARKET_UPDATE_ALL)) {
+            assertNull(FeatureSubmenu.of(feature));
+            assertEquals(menu.packages, feature.packages);
+        }
+    }
+
     @Test public void sidebarAndFreeformSpansThreeScopesAndMarksEveryOption() {
         FeatureSubmenu submenu = FeatureSubmenu.SIDEBAR_AND_FREEFORM;
         assertEquals("侧边栏与小窗", submenu.title);

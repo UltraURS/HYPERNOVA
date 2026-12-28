@@ -55,6 +55,17 @@ enum FeatureSubmenu {
         null,
         Feature.AUTO_POWER_SAVE
     ),
+    MARKET_NAVIGATION(
+        "market_navigation",
+        "自定义底部导航栏",
+        "开启相应开关隐藏导航项，至少保留一项",
+        null,
+        Feature.MARKET_HIDE_HOME,
+        Feature.MARKET_HIDE_GAMES,
+        Feature.MARKET_HIDE_RANK,
+        Feature.MARKET_HIDE_QUICK,
+        Feature.MARKET_HIDE_MINE
+    ),
     CHARGE_CONTROL(
         "charge_control_group",
         "控制充电",
@@ -71,6 +82,7 @@ enum FeatureSubmenu {
         {"主题壁纸", "com.android.thememanager"},
         {"手机管家", "com.miui.securitycenter"},
         {"系统安全组件", "com.miui.guardprovider"},
+        {"应用商店", "com.xiaomi.market"},
         {"应用包管理组件", "com.miui.packageinstaller"},
         {"日历", "com.android.calendar"},
         {"天气", "com.miui.weather2"},
