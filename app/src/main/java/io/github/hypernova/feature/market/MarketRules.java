@@ -44,20 +44,24 @@ final class MarketRules {
         return kept;
     }
 
+    // These are ordinary sections on the home feed, even though other pages use them for cross-promotion.
+    private static final Set<String> RECOMMENDATIONS = Set.of(
+        "appAssembleRecommend", "appAssembleRecommendNet", "elderAppAssembleRecommend",
+        "elderAppAssembleRecommendNet", "nativeFeaturedRecApps", "nativeGameRecApps",
+        "nativeRecommendCollection", "nativeRichMediaRecommendBigIcon", "recommend",
+        "recApp", "recApps", "recRichMedia", "cacheMoreRecApps", "todayRecommend"
+    );
+
     private static final Set<String> PROMOTIONS = Set.of(
         "searchTopAdApp", "noResultFillAd", "searchBanner", "nativeMyPageCarouselBanner",
         "nativeFeaturedBannerList", "nativeFeaturedBitmapBanner", "topicBanner", "verticalBannerApps",
         "nativeFeaturedActivity", "nativeWelfareActivityList", "nativeEyeSuctionType",
-        "appAssembleRecommend", "appAssembleRecommendNet", "elderAppAssembleRecommend",
-        "elderAppAssembleRecommendNet", "nativeFeaturedRecApps", "nativeGameRecApps",
-        "nativeRecommendCollection", "nativeRichMediaRecommendBigIcon", "recommend",
-        "recApp", "recApps", "recRichMedia", "cacheMoreRecApps", "todayRecommend",
         "unableDownloadRecApp", "miniCardRecApp", "hotSuggestion", "ceilingHotwords",
         "pinnedHotwords", "horizontalHotWords", "verticalHotWords"
     );
 
     // Operate on the decoded component list, leaving the host's cached response untouched.
-    static JSONArray filterCards(JSONArray cards, boolean ads, boolean guide) throws JSONException {
+    static JSONArray filterCards(JSONArray cards, boolean ads, boolean guide, boolean home) throws JSONException {
         JSONArray result = new JSONArray();
         for (int i = 0; i < cards.length(); i++) {
             JSONObject card = cards.optJSONObject(i);
@@ -68,6 +72,7 @@ final class MarketRules {
             String type = card.optString("type");
             if (guide && !"searchHistory".equals(type)) continue;
             if (ads && !"searchHistory".equals(type)) {
+                if (!home && RECOMMENDATIONS.contains(type)) continue;
                 if (type.startsWith("nativeSearchTopAd") || PROMOTIONS.contains(type) || isAd(card)) continue;
                 JSONObject data = card.optJSONObject("data");
                 if (data != null) {
@@ -78,7 +83,8 @@ final class MarketRules {
             }
             result.put(card);
         }
-        return result;
+        // A server experiment can fill the entire home page with a single sponsored feed.
+        return home && result.length() == 0 ? cards : result;
     }
 
     private static boolean isAd(JSONObject item) {

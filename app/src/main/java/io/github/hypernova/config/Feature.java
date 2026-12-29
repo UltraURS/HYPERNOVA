@@ -36,6 +36,8 @@ public enum Feature {
     MARKET_DETAIL("market_detail", "移除应用详情精选页", "隐藏「精选」标签和推荐内容，保留详情、评论，下载时不再跳转到精选。", "com.xiaomi.market"),
     MARKET_ADS("market_ads", "移除应用商店广告", "过滤开屏、推广弹窗、搜索广告、推广横幅和应用列表中的广告条目。", "com.xiaomi.market"),
     MARKET_SEARCH("market_search", "移除搜索页推广", "隐藏搜索框轮播词、热搜软件、24 小时热门、猜你喜欢和热搜游戏等推荐，保留搜索历史。", "com.xiaomi.market"),
+    MARKET_SECOND_FLOOR("market_second_floor", "移除下拉进入商店二楼", "关闭首页下拉时的二楼推广和跳转，保留普通刷新。", "com.xiaomi.market"),
+    MARKET_DOWNLOAD_RECS("market_download_recs", "移除下载队列推广", "隐藏「大家还安装了」「为你优选」等推荐，保留下载任务和最近安装完成的应用。", "com.xiaomi.market"),
     MARKET_UPDATE_RECS("market_update_recs", "移除应用升级页推广", "移除精选推荐、已安装应用精彩内容、热门下载和大家还安装了等推荐。", "com.xiaomi.market"),
     MARKET_UPDATE_ALL("market_update_all", "移除一键升级", "隐藏「我的」、首页、升级页和更新通知里的批量升级按钮，保留查看全部升级和逐个升级。", "com.xiaomi.market"),
     MARKET_HIDE_HOME("market_hide_home", "隐藏首页", "从底部导航栏移除首页。", "com.xiaomi.market"),

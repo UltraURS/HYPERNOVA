@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Bundle;
 import android.view.View;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XC_MethodReplacement;
@@ -23,6 +24,7 @@ import org.json.JSONObject;
 public final class MarketHook {
     public static final String PACKAGE = "com.xiaomi.market";
     private static final String GUIDE = PACKAGE + ".business_ui.search.NativeSearchGuideFragment";
+    private static final String UPDATE_V2 = "ui.update.UpdateListV2Fragment";
     private static final String DETAIL_V3 = "business_ui.detail.AppDetailFragmentV3";
     private static final String DETAIL_V2 = "ui.detail.AppDetailFragmentV2";
     private final ClassLoader loader;
@@ -45,6 +47,8 @@ public final class MarketHook {
         if (ads || search) market.cards(ads, search);
         if (ads) market.ads();
         if (enabled.contains(Feature.MARKET_DETAIL)) market.detail();
+        if (enabled.contains(Feature.MARKET_SECOND_FLOOR)) market.secondFloor();
+        if (enabled.contains(Feature.MARKET_DOWNLOAD_RECS)) market.downloadRecommendations();
         if (enabled.contains(Feature.MARKET_UPDATE_RECS)) market.updateRecommendations();
         if (enabled.contains(Feature.MARKET_UPDATE_ALL)) market.batchUpdates();
         if (enabled.stream().anyMatch(feature -> feature.key.startsWith("market_hide_"))) market.navigation(enabled);
@@ -64,9 +68,13 @@ public final class MarketHook {
             PACKAGE + ".common.component.base.INativeFragmentContext", Context.class,
             JSONArray.class, int.class, HashMap.class, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    boolean guide = search && isGuide(param.args[0]);
+                    // Upgrade data is assembled separately from the local package list.
+                    Object fragment = param.args[0];
+                    if (fragment != null && (PACKAGE + "." + UPDATE_V2).equals(fragment.getClass().getName())) return;
+                    boolean guide = search && isGuide(fragment);
                     if ((ads || guide) && param.args[2] instanceof JSONArray cards) {
-                        param.args[2] = MarketRules.filterCards(cards, ads, guide);
+                        boolean home = fragment != null && fragment.getClass().getName().startsWith(PACKAGE + ".business_ui.main.home.");
+                        param.args[2] = MarketRules.filterCards(cards, ads, guide, home);
                     }
                 }
             });
@@ -128,7 +136,25 @@ public final class MarketHook {
     }
 
     private void navigation(Set<Feature> enabled) {
-        // A restored activity may still carry an index from the original five-tab layout.
+        // The cached PageConfig can exist before the module attaches. Filter the actual
+        // main wrapper's list before it resolves launch tags and creates its fragments.
+        hook("ui.DoubleTabProxyActivityWrapper", "onCreate", Bundle.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (!(PACKAGE + ".ui.MainActivityWrapperWithBottomTab").equals(param.thisObject.getClass().getName())) return;
+                Object config = XposedHelpers.getObjectField(param.thisObject, "mPageConfig");
+                List<?> tabs = (List<?>) XposedHelpers.getObjectField(config, "tabs");
+                List<?> kept = MarketRules.filterTabs(tabs, tab -> enabled.contains(MarketRules.navigationOption(
+                    String.valueOf(XposedHelpers.callMethod(tab, "getTag")),
+                    String.valueOf(XposedHelpers.callMethod(tab, "getTitle")).trim())));
+                HookLog.info("market navigation " + tabs.size() + " -> " + kept.size());
+                if (kept == tabs) return;
+                XposedHelpers.setObjectField(config, "tabs", kept);
+                XposedHelpers.setStaticIntField(config.getClass(), "defaultSelectedBottomTabIndex", 0);
+                XposedHelpers.setObjectField(config, "defaultSelectedPageTag", null);
+                XposedHelpers.callMethod(config, "initDefaultSelectedTab");
+                XposedHelpers.callMethod(config, "initDefaultBackPageTag");
+            }
+        });
         hook("ui.DoubleTabProxyActivityWrapper", "initTab", new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam param) {
                 Object wrapper = param.thisObject;
@@ -139,34 +165,49 @@ public final class MarketHook {
                 }
             }
         });
-        // PageConfig builds fragment indices and the default selection from this same list.
-        hook("model.PageConfig", "initTabs", JSONObject.class, new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam param) {
-                if (param.hasThrowable()) return;
-                Object config = param.thisObject;
-                List<?> tabs = (List<?>) XposedHelpers.getObjectField(config, "tabs");
-                List<?> kept = MarketRules.filterTabs(tabs, tab -> enabled.contains(MarketRules.navigationOption(
-                    String.valueOf(XposedHelpers.callMethod(tab, "getTag")),
-                    String.valueOf(XposedHelpers.callMethod(tab, "getTitle")))));
-                if (kept != tabs) {
-                    XposedHelpers.setObjectField(config, "tabs", kept);
-                    XposedHelpers.setStaticIntField(config.getClass(), "defaultSelectedBottomTabIndex", 0);
+    }
+
+    private void secondFloor() {
+        // Native home switches back to SwipeRefreshLayout when no second floor is enabled.
+        hook("common.component.quick_item.QuickSecondHelper", "shouldHideSecond", XC_MethodReplacement.returnConstant(true));
+        hook("ui.SecondFloorSupportedFragment$SecondFloorHelper", "tryEnableSecondFloor", XC_MethodReplacement.returnConstant(null));
+    }
+
+    private void downloadRecommendations() {
+        // The host merges recent installs and three promotional lists after loading the queue.
+        hook("ui.DownloadListFragment$UpdateAdapterModelManager", "refreshAdapterRecommendData",
+            List.class, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    List<?> rows = (List<?>) param.args[0];
+                    List<?> recent = new ArrayList<>(rows);
+                    recent.removeIf(row -> !(PACKAGE + ".ui.applist.ModelWrapper$UnActiveApp").equals(row.getClass().getName()));
+                    param.args[0] = recent;
                 }
-            }
-        });
+            });
     }
 
     private void updateRecommendations() {
         // V2 appends the server list to a separately built local list of updates.
-        hook("ui.update.UpdateListV2Fragment", "onRefreshPageData",
+        hook(UPDATE_V2, "onRefreshPageData",
             List.class, boolean.class, JSONObject.class, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {
                     param.args[0] = new ArrayList<>();
                 }
             });
-        hook("ui.UpdateListFragment", "loadRecommendData", XC_MethodReplacement.returnConstant(null));
+        // Show local results even if the separate recommendation request is still pending.
+        hook(UPDATE_V2, "onUpdateAppsChanged", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable() || (int) XposedHelpers.callMethod(param.thisObject, "getDataListSize") <= 0) return;
+                XposedHelpers.callMethod(XposedHelpers.callMethod(param.thisObject, "getEmptyLoadingView"), "loadSuccess");
+                XposedHelpers.callMethod(param.thisObject, "setContentVisible");
+                ((View) XposedHelpers.callMethod(param.thisObject, "getRecyclerView")).setVisibility(View.VISIBLE);
+            }
+        });
+        // V1 stops the loading indicator inside loadRecommendList when this switch is off.
+        hook("model.AdSwitch", "isUpdateListRecommendSupported", XC_MethodReplacement.returnConstant(false));
+        hook("model.AdSwitch", "isUpdateGridRecommendSupported", XC_MethodReplacement.returnConstant(false));
+        hook("model.AdSwitch", "isUpdateAppRelatedRecommendSupported", XC_MethodReplacement.returnConstant(false));
         hook("ui.UpdateListFragment", "reloadRecommendList", XC_MethodReplacement.returnConstant(null));
-        hook("ui.UpdateListFragment", "loadRelatedApps", String.class, XC_MethodReplacement.returnConstant(null));
     }
 
     private void batchUpdates() {

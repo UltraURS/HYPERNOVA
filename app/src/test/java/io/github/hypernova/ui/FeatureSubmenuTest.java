@@ -14,6 +14,7 @@ public class FeatureSubmenuTest {
         assertEquals(5, menu.features.size());
         for (Feature tab : menu.features) assertSame(menu, FeatureSubmenu.topLevelOf(tab));
         for (Feature feature : Set.of(Feature.MARKET_DETAIL, Feature.MARKET_ADS, Feature.MARKET_SEARCH,
+                Feature.MARKET_SECOND_FLOOR, Feature.MARKET_DOWNLOAD_RECS,
                 Feature.MARKET_UPDATE_RECS, Feature.MARKET_UPDATE_ALL)) {
             assertNull(FeatureSubmenu.of(feature));
             assertEquals(menu.packages, feature.packages);

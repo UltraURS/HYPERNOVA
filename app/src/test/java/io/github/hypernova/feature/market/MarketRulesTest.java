@@ -18,7 +18,7 @@ public class MarketRulesTest {
              {"type":"listApp","data":{"ads":1}}]
             """);
         String before = source.toString();
-        JSONArray result = MarketRules.filterCards(source, true, false);
+        JSONArray result = MarketRules.filterCards(source, true, false, false);
         assertEquals(before, source.toString());
         assertEquals(2, result.length());
         JSONObject data = result.getJSONObject(0).getJSONObject("data");
@@ -36,7 +36,7 @@ public class MarketRulesTest {
              {"type":"unknown","data":{"list":[{"isAd":true},{"name":"普通应用"}]}},
              {"type":"nativeUpdateApps"},{"type":"updatePageIgnoreAndHistory"},{"type":"updatePageUpdateFold"}]
             """);
-        JSONArray result = MarketRules.filterCards(cards, true, false);
+        JSONArray result = MarketRules.filterCards(cards, true, false, false);
         assertEquals(4, result.length());
         assertEquals(1, result.getJSONObject(0).getJSONObject("data").getJSONArray("list").length());
         assertEquals("updatePageUpdateFold", result.getJSONObject(3).getString("type"));
@@ -48,13 +48,34 @@ public class MarketRulesTest {
              {"type":"horizontalApps","data":{"title":"热搜软件"}},
              {"type":"searchTopAdApp"},{"type":"unknownNewPromo"}]
             """);
-        assertEquals(4, MarketRules.filterCards(source, false, false).length());
-        assertEquals(3, MarketRules.filterCards(source, true, false).length());
+        assertEquals(4, MarketRules.filterCards(source, false, false, false).length());
+        assertEquals(3, MarketRules.filterCards(source, true, false, false).length());
         for (boolean ads : List.of(true, false)) {
-            JSONArray result = MarketRules.filterCards(source, ads, true);
+            JSONArray result = MarketRules.filterCards(source, ads, true, false);
             assertEquals(1, result.length());
             assertSame(source.get(0), result.get(0));
         }
+    }
+
+    @Test public void homeKeepsOrdinaryFeedAndRemovesSponsoredItems() throws Exception {
+        JSONArray cards = new JSONArray("""
+            [{"type":"nativeFeaturedBannerList"},
+             {"type":"nativeFeaturedRecApps","data":{"listApp":[{"ads":1},{"name":"普通应用"}]}},
+             {"type":"todayRecommend"},{"type":"recApps"}]
+            """);
+        JSONArray home = MarketRules.filterCards(cards, true, false, true);
+        assertEquals(3, home.length());
+        assertEquals("普通应用", home.getJSONObject(0).getJSONObject("data")
+            .getJSONArray("listApp").getJSONObject(0).getString("name"));
+        assertEquals(0, MarketRules.filterCards(cards, true, false, false).length());
+        assertEquals(2, cards.getJSONObject(1).getJSONObject("data").getJSONArray("listApp").length());
+    }
+
+    @Test public void homeDoesNotBecomeBlankWhenEveryCardMatches() throws Exception {
+        JSONArray cards = new JSONArray("""
+            [{"type":"nativeFeaturedRecApps","data":{"ads":1}}]
+            """);
+        assertSame(cards, MarketRules.filterCards(cards, true, false, true));
     }
 
     @Test public void detailKeepsCommentsAndOriginalOrder() {
