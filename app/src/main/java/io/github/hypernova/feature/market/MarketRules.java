@@ -60,8 +60,28 @@ final class MarketRules {
         "pinnedHotwords", "horizontalHotWords", "verticalHotWords"
     );
 
+    private static boolean isSearchRecommendation(JSONObject data) {
+        if (data == null) return false;
+        String title = data.optString("title");
+        if (title.isEmpty()) title = data.optString("linkTitle");
+        if (title.indexOf('<') >= 0) title = title.replaceAll("<[^>]+>", "");
+        title = title.trim();
+        return title.startsWith("搜索") && title.endsWith("的人也在看");
+    }
+
+    static JSONArray removeSearchRecommendations(JSONArray cards) throws JSONException {
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < cards.length(); i++) {
+            JSONObject card = cards.optJSONObject(i);
+            if (card != null && isSearchRecommendation(card.optJSONObject("data"))) continue;
+            kept.put(cards.get(i));
+        }
+        return kept.length() == cards.length() ? cards : kept;
+    }
+
     // Operate on the decoded component list, leaving the host's cached response untouched.
-    static JSONArray filterCards(JSONArray cards, boolean ads, boolean guide, boolean home) throws JSONException {
+    static JSONArray filterCards(JSONArray cards, boolean ads, boolean guide, boolean home, String query) throws JSONException {
+        if (query != null) query = query.trim();
         JSONArray result = new JSONArray();
         for (int i = 0; i < cards.length(); i++) {
             JSONObject card = cards.optJSONObject(i);
@@ -72,11 +92,14 @@ final class MarketRules {
             String type = card.optString("type");
             if (guide && !"searchHistory".equals(type)) continue;
             if (ads && !"searchHistory".equals(type)) {
-                if (!home && RECOMMENDATIONS.contains(type)) continue;
-                if (type.startsWith("nativeSearchTopAd") || PROMOTIONS.contains(type) || isAd(card)) continue;
                 JSONObject data = card.optJSONObject("data");
+                boolean recommendation = !home && RECOMMENDATIONS.contains(type)
+                    && !(query != null && isSearchRecommendation(data));
+                boolean blocked = recommendation || type.startsWith("nativeSearchTopAd")
+                    || PROMOTIONS.contains(type) || isAd(card);
+                if (blocked && (query == null || data == null)) continue;
                 if (data != null) {
-                    JSONObject clean = filterAds(data);
+                    JSONObject clean = filterAds(data, query, blocked);
                     if (clean == null) continue;
                     if (clean != data) card = copy(card).put("data", clean);
                 }
@@ -91,8 +114,21 @@ final class MarketRules {
         return item.optInt("ads") == 1 || item.optBoolean("isAd") || item.optInt("isAd") == 1;
     }
 
-    private static JSONObject filterAds(JSONObject data) throws JSONException {
-        if (isAd(data)) return null;
+    private static boolean keepSearchApp(JSONObject app, String query) {
+        // BaseAppDataBean.isShowAdTag excludes adType 2 even when ads == 1.
+        if (app.optInt("ads") == 1 && app.optInt("adType") == 2) return true;
+        if (query.isEmpty()) return false;
+        if (query.equalsIgnoreCase(app.optString("packageName"))) return true;
+        String name = app.optString("displayName", app.optString("name")).trim();
+        if (!name.regionMatches(true, 0, query, 0, query.length())) return false;
+        return name.length() == query.length() || " -—·:：".indexOf(name.charAt(query.length())) >= 0;
+    }
+
+    private static JSONObject filterAds(JSONObject data, String query, boolean blocked) throws JSONException {
+        blocked = blocked || isAd(data);
+        if (blocked && query == null) return null;
+        // Search can put the only copy of a matching app inside a promoted card.
+        boolean hasResults = false;
         JSONObject result = data;
         for (String key : List.of("listApp", "rankCategory", "list")) {
             JSONArray items = data.optJSONArray(key);
@@ -101,16 +137,20 @@ final class MarketRules {
             boolean changed = false;
             for (int i = 0; i < items.length(); i++) {
                 Object item = items.get(i);
-                Object clean = item instanceof JSONObject child ? filterAds(child) : item;
+                Object clean = item;
+                if (item instanceof JSONObject child) clean = filterAds(child, query, blocked);
+                else if (blocked) clean = null;
                 if (clean != item) changed = true;
                 if (clean != null) kept.put(clean);
             }
             if (kept.length() == 0) return null;
+            hasResults = true;
             if (changed) {
                 if (result == data) result = copy(data);
                 result.put(key, kept);
             }
         }
+        if (blocked && !hasResults && !keepSearchApp(data, query)) return null;
         return result;
     }
 

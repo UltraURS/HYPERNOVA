@@ -44,7 +44,9 @@ public final class MarketHook {
         MarketHook market = new MarketHook(loader);
         boolean ads = enabled.contains(Feature.MARKET_ADS);
         boolean search = enabled.contains(Feature.MARKET_SEARCH);
-        if (ads || search) market.cards(ads, search);
+        boolean results = enabled.contains(Feature.MARKET_SEARCH_RECS);
+        if (ads || search || results) market.cards(ads, search, results);
+        if (enabled.contains(Feature.MARKET_INSTALL_RECS)) market.installRecommendations();
         if (ads) market.ads();
         if (enabled.contains(Feature.MARKET_DETAIL)) market.detail();
         if (enabled.contains(Feature.MARKET_SECOND_FLOOR)) market.secondFloor();
@@ -63,7 +65,14 @@ public final class MarketHook {
         }
     }
 
-    private void cards(boolean ads, boolean search) {
+    private void installRecommendations() {
+        // This overload fetches the inline recommendations after a tap, independently of the download.
+        hook("common.component.app_suggest_view.AppSuggestViewModel", "fetchSuggestApps",
+            PACKAGE + ".common.component.componentbeans.AppInfoNative", PACKAGE + ".ui.BaseFragment",
+            List.class, "f5.a", XC_MethodReplacement.returnConstant(null));
+    }
+
+    private void cards(boolean ads, boolean search, boolean results) {
         hook("common.utils.ComponentParserKt", "getComponentList",
             PACKAGE + ".common.component.base.INativeFragmentContext", Context.class,
             JSONArray.class, int.class, HashMap.class, new XC_MethodHook() {
@@ -71,11 +80,18 @@ public final class MarketHook {
                     // Upgrade data is assembled separately from the local package list.
                     Object fragment = param.args[0];
                     if (fragment != null && (PACKAGE + "." + UPDATE_V2).equals(fragment.getClass().getName())) return;
+                    if (!(param.args[2] instanceof JSONArray cards)) return;
+                    String page = fragment == null ? "" : fragment.getClass().getName();
                     boolean guide = search && isGuide(fragment);
-                    if ((ads || guide) && param.args[2] instanceof JSONArray cards) {
-                        boolean home = fragment != null && fragment.getClass().getName().startsWith(PACKAGE + ".business_ui.main.home.");
-                        param.args[2] = MarketRules.filterCards(cards, ads, guide, home);
+                    boolean searchPage = page.equals(PACKAGE + ".business_ui.search.NativeSearchResultFragment")
+                        || page.equals(PACKAGE + ".business_ui.search.NativeSearchSugFragment");
+                    if (results && searchPage) cards = MarketRules.removeSearchRecommendations(cards);
+                    if (ads || guide) {
+                        String query = searchPage ? (String) XposedHelpers.callMethod(fragment, "getCurrentSearchWord") : null;
+                        boolean home = page.startsWith(PACKAGE + ".business_ui.main.home.");
+                        cards = MarketRules.filterCards(cards, ads, guide, home, query);
                     }
+                    param.args[2] = cards;
                 }
             });
         if (!search) return;
